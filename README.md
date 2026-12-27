@@ -8,8 +8,9 @@ deterministically, so an agent never computes in its head: call a
 tool, copy the `formatted` string verbatim. Same input → same output,
 byte for byte, every time.
 
-- **Python 3.11+ standard library only.** No dependencies, no supply
-  chain, nothing to install.
+- **Python 3.11+ standard library for core tools.** The optional
+  `symbolic` tool uses SymPy when installed; other tools need no third-party
+  dependencies.
 - **No RNG, no clock, no network** in the compute core. Dates and
   currency rates are explicit inputs, echoed back — never fetched,
   never assumed.
@@ -40,7 +41,7 @@ Or with Docker:
 
 ```sh
 docker build -t stats-mcp .
-docker run --rm -p 8080:8080 stats-mcp
+docker run --rm -p 127.0.0.1:8080:8080 stats-mcp
 ```
 
 ### Use it from an MCP client (stdio)
@@ -161,17 +162,18 @@ approximation is labelled as such in the result.
 | Env var | Default | Meaning |
 |---|---|---|
 | `PORT` | `8080` | HTTP listen port |
-| `STATS_MCP_HOST` | `0.0.0.0` | HTTP listen address (set `127.0.0.1` for local-only) |
+| `STATS_MCP_HOST` | `127.0.0.1` | HTTP listen address. Set `0.0.0.0` only behind a trusted network boundary; Docker sets this inside the container so published ports work. |
 | `STATS_MCP_TOKENS_FILE` | unset (open) | Path to JSON `{client_name: {"token": "..."}}`; when set, every POST needs `Authorization: Bearer <token>` (constant-time compare) |
 | `STATS_MCP_BOARDS` | `default` | Comma-separated allowlist of board names for the board tools |
 | `BOARD_QUERY_CMD` | `board-query` | Command name printed in `board_template` output |
 | `STATS_MCP_TIMEOUT_SEC` | `35` | Per-tool worker-process timeout; timed-out workers are killed |
 | `STATS_MCP_CONCURRENCY` | `8` | Max concurrent tool workers |
-| `STATS_MCP_MEMORY_MB` | `512` | Per-worker address-space cap |
+| `STATS_MCP_MAX_CONNECTIONS` | `32` | Max simultaneous HTTP connections |
+| `STATS_MCP_MEMORY_MB` | `512` | Best-effort per-worker address-space cap on platforms that support lowering `RLIMIT_AS`; timeout and input limits apply everywhere |
 | `BOARD_QUERY_BIN` | unset (no execution) | If set, `board_stats` may execute this binary (argv only, no shell, 5s timeout) to fetch board rows. It must be your own read-only query tool accepting `--json --board <board> "<sql>"` and printing JSON rows. This server never holds database credentials. |
 
 **Security:** with no tokens file the server is unauthenticated —
-bind it to localhost or a private network only. Board execution is
+the default bind and Docker port mapping are localhost-only. Configure bearer tokens and terminate TLS at a trusted proxy before exposing it beyond localhost. Board execution is
 off unless you explicitly configure `BOARD_QUERY_BIN`. See
 [SECURITY.md](SECURITY.md).
 

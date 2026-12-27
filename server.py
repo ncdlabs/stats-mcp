@@ -10,9 +10,13 @@ never expose an unauthenticated instance beyond localhost.
 import hmac
 import inspect
 import json
+import math
 import multiprocessing
 import os
-import resource
+try:
+    import resource
+except ImportError:  # Windows has no resource module.
+    resource = None
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -137,7 +141,30 @@ def _schema(fn):
 SCHEMAS = {name: _schema(fn) for name, (fn, _) in TOOLS.items()}
 
 
-_SEMAPHORE = threading.BoundedSemaphore(int(os.environ.get("STATS_MCP_CONCURRENCY", "8")))
+def _positive_int_env(name, default):
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a positive integer") from exc
+    if value < 1:
+        raise RuntimeError(f"{name} must be a positive integer")
+    return value
+
+
+def _positive_float_env(name, default):
+    try:
+        value = float(os.environ.get(name, str(default)))
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a finite positive number") from exc
+    if not math.isfinite(value) or value <= 0:
+        raise RuntimeError(f"{name} must be a finite positive number")
+    return value
+
+
+_SEMAPHORE = threading.BoundedSemaphore(_positive_int_env("STATS_MCP_CONCURRENCY", 8))
+_MAX_CONNECTIONS = _positive_int_env("STATS_MCP_MAX_CONNECTIONS", 32)
+_WORKER_TIMEOUT = _positive_float_env("STATS_MCP_TIMEOUT_SEC", 35)
+_WORKER_MEMORY_MB = _positive_int_env("STATS_MCP_MEMORY_MB", 512)
 
 def _check_input(v, depth=0):
     if depth > 12: raise core.StatsError("input nesting too deep")
@@ -153,8 +180,14 @@ def _check_input(v, depth=0):
 
 def _worker(name, args, q):
     try:
-        mb = int(os.environ.get("STATS_MCP_MEMORY_MB", "512")) * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (mb, mb))
+        mb = _WORKER_MEMORY_MB * 1024 * 1024
+        if resource is not None:
+            try:
+                resource.setrlimit(resource.RLIMIT_AS, (mb, mb))
+            except (OSError, ValueError):
+                # Some Unix platforms impose an immutable/raised hard limit.
+                # The process timeout and input caps still apply there.
+                pass
         q.put((True, TOOLS[name][0](**(args or {}))))
     except BaseException as e:
         q.put((False, f"{type(e).__name__}: {e}"[:500]))
@@ -163,21 +196,36 @@ def call_tool(name, args):
     if name not in TOOLS:
         raise core.StatsError(f"unknown tool {name}; tools: {sorted(TOOLS)}")
     _check_input(args or {})
-    timeout = float(os.environ.get("STATS_MCP_TIMEOUT_SEC", "35"))
-    if timeout <= 0:  # explicit local opt-out
-        return TOOLS[name][0](**(args or {}))
+    timeout = _WORKER_TIMEOUT
     if not _SEMAPHORE.acquire(timeout=timeout):
         raise core.StatsError("server busy: concurrency limit")
     try:
-        ctx = multiprocessing.get_context("fork")
-        q = ctx.Queue(1); proc = ctx.Process(target=_worker, args=(name, args or {}, q), daemon=True)
-        proc.start(); proc.join(timeout)
-        if proc.is_alive():
-            proc.terminate(); proc.join(1)
-            if proc.is_alive(): proc.kill()
-            raise core.StatsError(f"tool timed out after {timeout:g}s")
-        if q.empty(): raise core.StatsError("tool worker exited without result")
-        ok, result = q.get()
+        ctx = multiprocessing.get_context("spawn")
+        q = ctx.Queue(1)
+        proc = ctx.Process(target=_worker, args=(name, args or {}, q), daemon=True)
+        try:
+            proc.start()
+            proc.join(timeout)
+            if proc.is_alive():
+                proc.terminate()
+                proc.join(1)
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join()
+                raise core.StatsError(f"tool timed out after {timeout:g}s")
+            ok, result = q.get(timeout=1)
+        except core.StatsError:
+            raise
+        except Exception as exc:
+            raise core.StatsError("tool worker exited without result") from exc
+        finally:
+            if proc.pid is not None:
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join()
+                proc.close()
+            q.close()
+            q.join_thread()
         if not ok: raise core.StatsError(result)
         if len(json.dumps(result, default=str)) > 2_000_000:
             raise core.StatsError("result too large")
@@ -187,8 +235,16 @@ def call_tool(name, args):
 
 
 def handle_rpc(body):
-    method, mid, params = body.get("method"), body.get("id"), body.get("params") or {}
-    if method and method.startswith("notifications/"):
+    if not isinstance(body, dict):
+        return 200, {"jsonrpc": "2.0", "id": None,
+                     "error": {"code": -32600, "message": "Invalid Request"}}
+    method, mid, params = body.get("method"), body.get("id"), body.get("params", {})
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        return 200, {"jsonrpc": "2.0", "id": mid,
+                     "error": {"code": -32602, "message": "Invalid params"}}
+    if isinstance(method, str) and method.startswith("notifications/"):
         return 202, {}
     def ok(result):
         return 200, {"jsonrpc": "2.0", "id": mid, "result": result}
@@ -220,13 +276,24 @@ def load_tokens():
     if not path:
         return {}
     with open(path) as fh:
-        return json.load(fh)
+        tokens = json.load(fh)
+    if not isinstance(tokens, dict) or not tokens:
+        raise RuntimeError("token file must contain a non-empty client object")
+    if any(not isinstance(client, str) or not isinstance(value, dict)
+           or not isinstance(value.get("token"), str) or not value["token"]
+           for client, value in tokens.items()):
+        raise RuntimeError("each token client must have a non-empty string token")
+    return tokens
 
 
 TOKENS = load_tokens()
 
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
+
     def log_message(self, *args):
         pass
 
@@ -242,8 +309,10 @@ class Handler(BaseHTTPRequestHandler):
         if not TOKENS:
             return True
         auth = self.headers.get("Authorization", "")
-        return any(hmac.compare_digest(auth, "Bearer " + v["token"])
-                   for v in TOKENS.values())
+        matched = False
+        for value in TOKENS.values():
+            matched |= hmac.compare_digest(auth, "Bearer " + value["token"])
+        return matched
 
     def do_GET(self):
         if urlparse(self.path).path == "/healthz":
@@ -256,10 +325,18 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not self.authed():
                 return self.reply(401, {"error": "bad agent token"})
-            n = int(self.headers.get("Content-Length", 0))
-            if n > 1_000_000:
+            raw_length = self.headers.get("Content-Length")
+            if raw_length is None or not raw_length.isdecimal():
+                return self.reply(400, {"error": "valid Content-Length required"})
+            n = int(raw_length)
+            if len(raw_length) > 7 or n > 1_000_000:
                 return self.reply(413, {"error": "body too large"})
-            body = json.loads(self.rfile.read(n) or b"{}")
+            try:
+                body = json.loads(self.rfile.read(n))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return self.reply(400, {"error": "invalid JSON body"})
+            if not isinstance(body, dict):
+                return self.reply(400, {"error": "JSON body must be an object"})
             if self.path.startswith("/v1/tools/"):
                 try:
                     return self.reply(200, call_tool(
@@ -270,6 +347,8 @@ class Handler(BaseHTTPRequestHandler):
                 code, obj = handle_rpc(body)
                 return self.reply(code, obj)
             self.reply(404, {"error": "not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except Exception as e:
             self.reply(500, {"error": str(e)[:300]})
 
@@ -281,7 +360,14 @@ def stdio():
         line = line.strip()
         if not line:
             continue
-        _, obj = handle_rpc(json.loads(line))
+        try:
+            body = json.loads(line)
+        except json.JSONDecodeError:
+            print(json.dumps({"jsonrpc": "2.0", "id": None,
+                              "error": {"code": -32700, "message": "Parse error"}}),
+                  flush=True)
+            continue
+        _, obj = handle_rpc(body)
         if obj:
             print(json.dumps(obj), flush=True)
 
@@ -291,6 +377,28 @@ if __name__ == "__main__":
         stdio()
     else:
         port = int(os.environ.get("PORT", "8080"))
-        host = os.environ.get("STATS_MCP_HOST", "0.0.0.0")
+        host = os.environ.get("STATS_MCP_HOST", "127.0.0.1")
         print(f"stats-mcp :{port} auth={bool(TOKENS)}", flush=True)
-        ThreadingHTTPServer((host, port), Handler).serve_forever()
+        class BoundedHTTPServer(ThreadingHTTPServer):
+            request_queue_size = _MAX_CONNECTIONS
+            daemon_threads = True
+
+            def __init__(self, *args, **kwargs):
+                self._connections = threading.BoundedSemaphore(_MAX_CONNECTIONS)
+                super().__init__(*args, **kwargs)
+
+            def process_request(self, request, client_address):
+                self._connections.acquire()
+                try:
+                    super().process_request(request, client_address)
+                except BaseException:
+                    self._connections.release()
+                    raise
+
+            def process_request_thread(self, request, client_address):
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    self._connections.release()
+
+        BoundedHTTPServer((host, port), Handler).serve_forever()

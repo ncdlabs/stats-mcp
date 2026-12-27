@@ -4,8 +4,9 @@ Thanks for helping make agent arithmetic boring and correct.
 
 ## Ground rules
 
-- **Standard library only.** No third-party dependencies, ever — that
-  is the project's supply-chain story. Python 3.11+.
+- **Standard library core.** Core tools have no third-party
+  dependencies. Optional dependencies must be documented separately,
+  version-bounded, and covered by tests when installed. Python 3.11+.
 - **Deterministic.** No RNG, no clock, no network in the compute
   core. Same input → same output, byte for byte. Anything time- or
   rate-dependent (dates, currency) takes the reference value as an
