@@ -1,0 +1,7 @@
+.git
+__pycache__
+*.pyc
+.gitea
+.github
+skill
+*.md

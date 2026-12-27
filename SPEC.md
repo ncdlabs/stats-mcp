@@ -28,9 +28,15 @@ third-party code.
 
 ## Transports
 
-- HTTP: `POST /mcp` (JSON-RPC, JSON-RPC), `GET /healthz`, `POST /v1/tools/<name>`. Optional bearer
-  auth via `STATS_MCP_TOKENS_FILE` (JSON `{client: {"token": ...}}`);
-  unset = open (local/dev only, logged at startup).
+- HTTP: `POST /mcp` (JSON-RPC), `GET /healthz`, `POST /v1/tools/<name>`.
+  Binds `127.0.0.1` by default; a non-loopback bind requires bearer
+  auth (`STATS_MCP_TOKEN` or `STATS_MCP_TOKENS_FILE` JSON
+  `{client: {"token": ...}}`) or explicit
+  `STATS_MCP_ALLOW_UNAUTHENTICATED=1`. Request bodies have a read
+  deadline, connections and tool workers are concurrency-bounded,
+  invalid client requests get 4xx (never 500), and invalid operator
+  configuration fails startup cleanly. Tool workers are spawned
+  (not forked) for portability and thread safety.
 - Stdio: `server.py --stdio`, newline JSON-RPC, for local MCP clients.
 
 ## Tools
