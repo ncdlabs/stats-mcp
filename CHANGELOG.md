@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to this project are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/);
+versioning is [SemVer](https://semver.org/).
+
+## [1.3.0] - 2026-12-26
+
+### Added
+- Hardening: per-call isolated worker, timeout/kill, concurrency and
+  memory caps, recursive input and output size caps.
+- `exact`, `chemistry`, `signal`, `optimization`, `plot` (SVG+data),
+  and optional isolated SymPy `symbolic` tools. Engineering design
+  calculations intentionally excluded.
+
+## [1.2.0] - 2026-12-26
+
+### Added
+- `physics` tool: general physics equations (mechanics, energy,
+  momentum, rotation, gravitation, fluids, SHM, thermo, waves,
+  optics, electricity/magnetism, AC circuits), SI units explicit.
+- `quantum_astro` tool: quantum basics, relativity, astronomy;
+  CODATA/IAU constants labelled in output.
+- `advanced_math` tool: numeric calculus, vectors, complex,
+  geometry/trig, eigenvalues, interpolation (approximations labelled
+  with method and error estimate).
+- `compsci` tool: Big-O, entropy, collisions, Amdahl, queueing,
+  RAID, CRC/Hamming, CIDR, float epsilon/ULP, graphs, cache,
+  availability.
+- README: feature requests welcome by email (help@ncdlabs.com) for
+  anyone who would rather not fork/PR.
+
+## [1.1.0] - 2026-12-26
+
+### Added
+- `dates` tool: ISO date/datetime diff, add (with month-end clamp),
+  business days with holidays, age, weekday, duration breakdown.
+- `units` tool: unit conversion (length, mass, volume, area, speed,
+  time, data, energy, pressure, temperature).
+- `currency` tool: conversion at a caller-supplied rate (never
+  fetched), formatting, exact-cent bill splitting, compound growth,
+  loan payment, NPV, IRR.
+- `compare` tool: absolute/relative/symmetric differences, ratio and
+  fold change; Wilson and Clopper–Pearson proportion intervals;
+  odds/risk ratios with intervals and Fisher exact test; Poisson
+  rate interval; Fisher-z correlation interval; Theil–Sen and
+  weighted regression.
+
+## [1.0.0] - 2026-12-26
+
+### Added
+- Initial release: `evaluate`, `arithmetic`, `percent_ratio`,
+  `describe`, `distribution`, `correlation`, `regression`,
+  `logistic_regression`, `hypothesis`, `timeseries`, `bayes`,
+  `algebra`, `board_template`, `board_stats`, `format_number`.
+- HTTP (`POST /mcp`, `POST /v1/tools/<name>`, `GET /healthz`) and
+  stdio transports; optional per-client bearer-token auth.
+- Agent skill (`skill/SKILL.md`): numbers come from the tool, copied
+  verbatim.

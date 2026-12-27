@@ -1,0 +1,209 @@
+# stats-mcp — deterministic science & math for LLM agents
+
+LLMs are fluent and bad at arithmetic — and at physics, astronomy,
+advanced math, and computer-science formulas. stats-mcp is a
+science MCP, usable well beyond any one agent framework: an
+[MCP](https://modelcontextprotocol.io) server that does the math
+deterministically, so an agent never computes in its head: call a
+tool, copy the `formatted` string verbatim. Same input → same output,
+byte for byte, every time.
+
+- **Python 3.11+ standard library only.** No dependencies, no supply
+  chain, nothing to install.
+- **No RNG, no clock, no network** in the compute core. Dates and
+  currency rates are explicit inputs, echoed back — never fetched,
+  never assumed.
+- **Exact where exact exists.** Rational arithmetic and polynomial
+  algebra use fractions; money splitting is exact Decimal cents;
+  results carry both the exact string and the float.
+- **Fail loud.** Invalid input, division by zero, non-finite values,
+  and sums that don't reconcile are errors with a reason — never a
+  guessed or silently adjusted number.
+- **Verbatim surface.** Every tool returns structured fields plus a
+  `formatted` string. Rounding happens once, at formatting, only
+  when the caller asks (`digits`, `rounding`).
+
+Design notes: [SPEC.md](SPEC.md). Agent skill (the verbatim-numbers
+rules): [skill/SKILL.md](skill/SKILL.md). Contributing:
+[CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
+
+## Quick start
+
+```sh
+git clone <this-repo> && cd stats-mcp
+python3 server.py            # HTTP on :8080 — POST /mcp, GET /healthz
+python3 server.py --stdio    # newline-delimited JSON-RPC on stdio
+python3 -m unittest discover -p 'test_*.py' -v
+```
+
+Or with Docker:
+
+```sh
+docker build -t stats-mcp .
+docker run --rm -p 8080:8080 stats-mcp
+```
+
+### Use it from an MCP client (stdio)
+
+Most MCP clients accept a config like:
+
+```json
+{
+  "mcpServers": {
+    "stats": {
+      "command": "python3",
+      "args": ["/path/to/stats-mcp/server.py", "--stdio"]
+    }
+  }
+}
+```
+
+### Use it over HTTP
+
+```sh
+curl -s localhost:8080/v1/tools/evaluate \
+  -d '{"expression": "269/425*100", "digits": 1}'
+# {"result": 63.294..., "exact": "1076/17", "formatted": "63.3"}
+```
+
+`POST /mcp` speaks MCP JSON-RPC (`initialize`, `ping`, `tools/list`,
+`tools/call`); `POST /v1/tools/<name>` is plain JSON in/out for
+non-MCP callers; `GET /healthz` reports liveness and the tool list.
+Tool schemas in `tools/list` are generated from the tool functions'
+signatures, so they always match the callable surface.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `evaluate` | Safe expression evaluator (AST allowlist, no `eval`): arithmetic, powers/roots, log/exp, trig/hyperbolic (rad/deg), factorial, gcd/lcm, constants, variables; exact rational result when possible |
+| `arithmetic` | Named ops basic→advanced: power/root, log bases, combinatorics, gcd/lcm, prime test/factors, continued fractions, fraction↔decimal, scientific notation |
+| `percent_ratio` | Percent of/change, percentage points, apply-percent, ratio simplify/scale, proportion solve, rates, markup/margin, weighted average |
+| `describe` | n, sum, mean, median, mode, quartiles/IQR, percentiles, variance/SD (population + sample), MAD, skewness, kurtosis, trimmed/geometric/harmonic means, CV, SEM, z-scores, IQR outliers |
+| `distribution` | Normal, binomial, Poisson, exponential, uniform, beta, gamma, chi-square, Student t, F — pdf/pmf, cdf, sf, quantile, mean, variance |
+| `correlation` | Pearson, Spearman, Kendall tau-b, covariance |
+| `regression` | OLS simple/polynomial/multiple: coefficients, SE, t, p, R²/adj-R², residuals, prediction + prediction intervals |
+| `logistic_regression` | One-feature logistic regression (Newton) |
+| `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Mann–Whitney, Wilcoxon, CIs, Cohen's d / Hedges g, required sample size |
+| `timeseries` | Deltas, percent changes, rolling mean/median/SD, EMA, CAGR, compound projection, linear & moving-average forecasts, autocorrelation, index rebasing |
+| `bayes` | Bayes theorem, posterior-odds updating, Beta-binomial posterior + credible interval + predictive, Bayes factor, naive Bayes (categorical + Gaussian) |
+| `algebra` | Polynomial simplify/factor/solve (exact rational + numeric), linear systems, determinant/inverse/rank, matrix multiply, compose, derivative/integral, rational-expression simplification |
+| `dates` | Strict-ISO date/datetime diff & add (month-end clamp), business days with holidays, age, weekday, duration breakdown — reference dates are inputs, never "now"; fixed offsets only, no named zones/DST |
+| `units` | Conversion across length, mass, volume, area, speed, time, data (SI vs IEC), energy, pressure, temperature |
+| `currency` | Conversion at a caller-supplied rate (echoed with source/date, never fetched), formatting with ISO minor units, exact-cent bill splitting with tip/tax, compound growth, loan payment, NPV, IRR |
+| `compare` | Absolute/relative/symmetric differences, ratio & fold change; Wilson & Clopper–Pearson proportion CIs; odds/risk ratios with CIs + Fisher exact; Poisson rate CI; Fisher-z correlation CI; mean-difference CI; Theil–Sen & weighted regression |
+| `physics` | General physics (SI, op selects equation): kinematics/SUVAT, projectile, dynamics/friction/incline, energy/work/power, momentum/collisions, rotation/inertia/rolling, gravitation/orbits/escape, fluids (hydrostatic/buoyancy/Bernoulli/Poiseuille), SHM, thermo (ideal gas, Carnot, adiabatic), waves/Doppler/standing waves, optics (Snell, lens/mirror, diffraction), electricity/magnetism, AC circuits/resonance |
+| `quantum_astro` | Quantum basics (photon E=hf, de Broglie, uncertainty, Bohr/Rydberg, blackbody/Wien/Stefan-Boltzmann, photoelectric, Compton), relativity (gamma, dilation/contraction, E²=(pc)²+(mc²)², velocity addition, Doppler), astronomy (Kepler, vis-viva, magnitudes/distance modulus, parallax, Hubble, Schwarzschild, Roche/Hill, synodic, angular size, stellar L/R/T); CODATA/IAU constants labelled |
+| `advanced_math` | Numeric calculus on expressions (derivative, adaptive-Simpson integral, root-finding, extrema, limits, Taylor, series, ODE RK4 — approximations labelled with method/error), vectors, complex numbers, triangle/geometry/trig, eigenvalues, least squares, interpolation |
+| `compsci` | Computer science: Big-O growth/crossover, base conversion, bits/bytes, Shannon entropy, birthday/hash collisions, Amdahl/Gustafson, Little's law, M/M/1 queueing, latency/bandwidth/throughput, RAID, checksums/CRC32/Hamming, IP/CIDR subnets, float epsilon/ULP, graph basics, search/sort comparisons, cache AMAT, availability nines/downtime |
+| `exact` | Exact Decimal/Fraction arithmetic, bigint factorial/combinatorics/modular/CRT, deterministic primality/factorization, arbitrary-precision evaluation, simplified radicals |
+| `chemistry` | Formula parsing (parentheses/hydrates/charges), molar mass/composition, stoichiometry/limiting reagent/yield, molarity/dilution, pH, equilibrium, Nernst, radioactive decay |
+| `signal` | DFT/FFT, windows, PSD, convolution/correlation, smoothing, peak detection, FIR filtering/design |
+| `optimization` | Nelder-Mead, bounded/gradient optimization, nonlinear least squares, linear programming, convergence diagnostics |
+| `plot` | Deterministic SVG line/scatter/bar/histogram/function plots plus underlying data and normalized spec |
+| `symbolic` | Optional SymPy extra: simplify/expand/factor/solve/differentiate/integrate/limit/series/substitute/LaTeX; AST allowlist (never eval/sympify), isolated timeout, honest unavailable without `requirements-symbolic.txt` |
+| `board_template` | Deterministic SQL templates for a task-board table (`tasks`: status/assignee/project/created_at) plus the exact command for your own read-only board-query tool |
+| `board_stats` | Verbatim board counts/percents/deltas from caller-supplied counts or rows; stage sums are checked against the total — a mismatch is an error, never adjusted |
+| `format_number` | Deterministic formatting: digits, rounding mode, thousands separators, percent |
+
+Conventions: quantiles are type-7 linear interpolation; sample
+variance/SD use n−1 and are labelled; Mann–Whitney/Wilcoxon p-values
+use the normal approximation (labelled in output); every
+approximation is labelled as such in the result.
+
+## Examples
+
+```jsonc
+// Percent, exact and formatted — copy "63.3", don't recompute it
+// POST /v1/tools/evaluate
+{"expression": "269/425*100", "digits": 1}
+// -> {"result": 63.294..., "exact": "1076/17", "formatted": "63.3"}
+
+// Board report numbers that must reconcile
+// POST /v1/tools/board_stats
+{"counts": {"done": 269, "open": 156}, "total": 425}
+// -> {"formatted": "done: 269 (63.3%)\nopen: 156 (36.7%)\nTotal: 425", ...}
+//    errors if stages don't sum to total
+
+// Bayes: base rates done right (posterior 1/6, not 99%)
+// POST /v1/tools/bayes
+{"op": "theorem", "prior": 0.01, "sensitivity": 0.99, "specificity": 0.95}
+
+// Algebra
+// POST /v1/tools/algebra
+{"op": "factor", "p": "x^2-5x+6"}   // -> "(x - 2) * (x - 3)"
+
+// Dates: explicit inputs only, no hidden "today"
+// POST /v1/tools/dates
+{"op": "business_days", "a": "2026-12-24", "b": "2026-12-31",
+ "holidays": ["2026-12-25"]}
+// -> {"business_days": 4, "formatted": "4 business days", ...}
+
+// Units
+// POST /v1/tools/units
+{"op": "convert", "value": 1, "from_unit": "mi", "to_unit": "km", "digits": 6}
+// -> {"result": 1.609344, "formatted": "1.000000 mi = 1.609344 km"}
+
+// Currency: you supply the rate; the server never fetches one
+// POST /v1/tools/currency
+{"op": "convert", "amount": 100, "rate": 0.92,
+ "from_code": "USD", "to_code": "EUR"}
+// -> {"result": 92.0, "exact": "92.00", "formatted": "€92.00 EUR"}
+
+// Compare: every flavour of "how different", in one call
+// POST /v1/tools/compare
+{"op": "diff", "a": 80, "b": 100, "digits": 1}
+// -> difference 20, relative +25.0%, symmetric 22.2%, ratio/fold 1.25
+```
+
+## Configuration
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `PORT` | `8080` | HTTP listen port |
+| `STATS_MCP_HOST` | `0.0.0.0` | HTTP listen address (set `127.0.0.1` for local-only) |
+| `STATS_MCP_TOKENS_FILE` | unset (open) | Path to JSON `{client_name: {"token": "..."}}`; when set, every POST needs `Authorization: Bearer <token>` (constant-time compare) |
+| `STATS_MCP_BOARDS` | `default` | Comma-separated allowlist of board names for the board tools |
+| `BOARD_QUERY_CMD` | `board-query` | Command name printed in `board_template` output |
+| `STATS_MCP_TIMEOUT_SEC` | `35` | Per-tool worker-process timeout; timed-out workers are killed |
+| `STATS_MCP_CONCURRENCY` | `8` | Max concurrent tool workers |
+| `STATS_MCP_MEMORY_MB` | `512` | Per-worker address-space cap |
+| `BOARD_QUERY_BIN` | unset (no execution) | If set, `board_stats` may execute this binary (argv only, no shell, 5s timeout) to fetch board rows. It must be your own read-only query tool accepting `--json --board <board> "<sql>"` and printing JSON rows. This server never holds database credentials. |
+
+**Security:** with no tokens file the server is unauthenticated —
+bind it to localhost or a private network only. Board execution is
+off unless you explicitly configure `BOARD_QUERY_BIN`. See
+[SECURITY.md](SECURITY.md).
+
+## Why deterministic?
+
+Agent reports full of hand-computed percentages, deltas, and totals
+are wrong in ways nobody catches, because the prose sounds confident.
+stats-mcp removes the arithmetic from the model entirely: the number
+in the report is the number the tool returned, re-runnable by anyone
+with the same inputs. The bundled [skill](skill/SKILL.md) encodes
+the discipline: call the tool, copy verbatim, sums must reconcile,
+stale is labelled never zero, rates/reference dates are inputs not
+inventions, and a missing function is surfaced — never silently
+hand-computed.
+
+## Development
+
+```sh
+python3 -m unittest discover -p 'test_*.py' -v   # 433 known-value tests
+```
+
+Tests pin special functions and statistics against independently
+known values; add a known-value test with any new tool or op. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Missing a feature?
+
+This is open source — fork it and send a pull request if you'd like.
+If you'd rather not, email
+[help@ncdlabs.com](mailto:help@ncdlabs.com) with the feature or
+function you'd like added.
+
+## License
+
+Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

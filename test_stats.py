@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Known-value tests. Run: python3 -m unittest test_stats -v"""
+import json
+import math
+import unittest
+
+import algebra
+import board
+import core
+import server
+
+
+class Evaluate(unittest.TestCase):
+    def test_basic_and_exact(self):
+        r = core.evaluate("2 + 3 * 4")
+        self.assertEqual(r["result"], 14)
+        self.assertEqual(r["exact"], "14")
+        self.assertEqual(core.evaluate("1/3 + 1/6")["exact"], "1/2")
+        self.assertEqual(core.evaluate("2^10")["result"], 1024)
+
+    def test_functions_vars_degrees(self):
+        self.assertAlmostEqual(core.evaluate("sqrt(2)")["result"], math.sqrt(2))
+        self.assertEqual(core.evaluate("x*2", {"x": 21})["result"], 42)
+        self.assertAlmostEqual(
+            core.evaluate("sin(90)", angle="deg")["result"], 1.0)
+        self.assertEqual(core.evaluate("factorial(5)")["result"], 120)
+        self.assertEqual(core.evaluate("comb(10,3)")["result"], 120)
+
+    def test_rejects_code(self):
+        for bad in ("__import__('os')", "open('x')", "1;2", "[1,2]", "x.y"):
+            with self.assertRaises(core.StatsError, msg=bad):
+                core.evaluate(bad)
+        with self.assertRaises(core.StatsError):
+            core.evaluate("1/0")
+
+
+class Arithmetic(unittest.TestCase):
+    def test_ops(self):
+        self.assertEqual(core.arithmetic("add", 2, 3)["exact"], "5")
+        self.assertEqual(core.arithmetic("divide", 1, 4)["exact"], "1/4")
+        self.assertEqual(core.arithmetic("power", 2, 10)["result"], 1024)
+        self.assertAlmostEqual(core.arithmetic("root", 27, 3)["result"], 3)
+        self.assertAlmostEqual(core.arithmetic("log_base", 8, 2)["result"], 3)
+        self.assertEqual(core.arithmetic("comb", 10, 3)["result"], 120)
+        self.assertEqual(core.arithmetic("perm", 10, 3)["result"], 720)
+        self.assertEqual(core.arithmetic("gcd", 12, 18)["result"], 6)
+        self.assertEqual(core.arithmetic("lcm", 4, 6)["result"], 12)
+        self.assertTrue(core.arithmetic("is_prime", 97)["result"])
+        self.assertFalse(core.arithmetic("is_prime", 91)["result"])
+        self.assertEqual(core.arithmetic("prime_factors", 360)["result"],
+                         {"2": 3, "3": 2, "5": 1})
+        self.assertEqual(core.arithmetic("sum", values=[1, 2, 3])["result"], 6)
+        self.assertEqual(core.arithmetic("to_fraction", 0.375)["result"], "3/8")
+        with self.assertRaises(core.StatsError):
+            core.arithmetic("divide", 1, 0)
+
+
+class PercentRatio(unittest.TestCase):
+    def test_ops(self):
+        self.assertEqual(core.percent_ratio("percent_of", 25, 200)["result"], 12.5)
+        self.assertEqual(core.percent_ratio("percent_change", 80, 100)["result"], 25)
+        self.assertEqual(core.percent_ratio("percentage_points", 40, 55)["result"], 15)
+        self.assertEqual(core.percent_ratio("ratio_simplify", 12, 18)["formatted"], "2:3")
+        self.assertEqual(core.percent_ratio(
+            "weighted_average", values=[10, 20], weights=[1, 3])["result"], 17.5)
+        self.assertEqual(core.percent_ratio("margin", 80, 100)["result"], 20)
+
+
+class Describe(unittest.TestCase):
+    def test_known(self):
+        r = core.describe([1, 2, 3, 4, 5])
+        self.assertEqual((r["n"], r["mean"], r["median"]), (5, 3, 3))
+        self.assertAlmostEqual(r["variance_population"], 2.0)
+        self.assertAlmostEqual(r["variance_sample"], 2.5)
+        self.assertEqual((r["q1"], r["q3"], r["iqr"]), (2, 4, 2))
+        r2 = core.describe([1, 1, 1, 1, 100])
+        self.assertEqual(r2["outliers_iqr"], [100])
+
+
+class Distributions(unittest.TestCase):
+    def test_normal(self):
+        self.assertAlmostEqual(core.distribution("normal", "cdf", 0)["result"], 0.5)
+        self.assertAlmostEqual(
+            core.distribution("normal", "cdf", 1.959964)["result"], 0.975, places=5)
+        self.assertAlmostEqual(
+            core.distribution("normal", "quantile", p=0.975)["result"],
+            1.959964, places=5)
+
+    def test_discrete(self):
+        # P(X=2), Bin(4, .5) = 6/16
+        self.assertAlmostEqual(core.distribution(
+            "binomial", "pmf", 2, n=4, prob=0.5)["result"], 0.375)
+        self.assertAlmostEqual(core.distribution(
+            "poisson", "pmf", 0, lam=3)["result"], math.exp(-3))
+        self.assertAlmostEqual(core.distribution(
+            "exponential", "cdf", 1, lam=1)["result"], 1 - math.exp(-1))
+
+    def test_continuous_special(self):
+        # chi2 df=2 is Exp(rate 1/2): cdf(2)=1-e^-1
+        self.assertAlmostEqual(core.distribution(
+            "chi_square", "cdf", 2, df=2)["result"], 1 - math.exp(-1), places=10)
+        self.assertAlmostEqual(core.distribution(
+            "t", "cdf", 0, df=10)["result"], 0.5)
+        self.assertAlmostEqual(core.distribution(
+            "t", "quantile", p=0.975, df=10)["result"], 2.228139, places=5)
+        self.assertAlmostEqual(core.distribution(
+            "beta", "mean", a=2, b=5)["result"], 2 / 7)
+        self.assertAlmostEqual(core.distribution(
+            "beta", "cdf", 0.5, a=1, b=1)["result"], 0.5)
+        self.assertAlmostEqual(core.distribution(
+            "f", "cdf", 1, df=1, df2=1)["result"], 0.5, places=10)
+        self.assertAlmostEqual(core.distribution(
+            "gamma", "mean", a=3, scale=2)["result"], 6)
+
+
+class CorrelationRegression(unittest.TestCase):
+    def test_correlation(self):
+        r = core.correlation([1, 2, 3, 4], [2, 4, 6, 8])
+        self.assertAlmostEqual(r["result"], 1.0)
+        self.assertAlmostEqual(core.correlation(
+            [1, 2, 3], [3, 2, 1], "spearman")["result"], -1.0)
+        self.assertAlmostEqual(core.correlation(
+            [1, 2, 3], [1, 3, 2], "kendall")["result"], 1 / 3)
+
+    def test_regression(self):
+        r = core.regression(x=[0, 1, 2, 3], y=[1, 3, 5, 7])
+        self.assertAlmostEqual(r["coefficients"][0], 1)
+        self.assertAlmostEqual(r["coefficients"][1], 2)
+        self.assertAlmostEqual(r["r_squared"], 1)
+        r2 = core.regression(X=[[1, 0], [0, 1], [1, 1], [2, 1], [1, 2]],
+                             y=[3, 5, 8, 11, 13])  # y=3x1+5x2
+        self.assertAlmostEqual(r2["coefficients"][1], 3, places=9)
+        self.assertAlmostEqual(r2["coefficients"][2], 5, places=9)
+        r3 = core.regression(x=[0, 1, 2, 3, 4], y=[0, 1, 4, 9, 16], degree=2)
+        self.assertAlmostEqual(r3["coefficients"][2], 1, places=9)
+
+    def test_logistic(self):
+        r = core.logistic_regression([-2, -1, 0, 1, 2, -3, 3, 0.5, 2.5, -0.5],
+                                     [0, 0, 0, 1, 1, 0, 1, 0, 0, 1], predict=2)
+        self.assertGreater(r["slope"], 0)
+        self.assertGreater(r["prediction_probability"], 0.5)
+
+
+class Hypothesis(unittest.TestCase):
+    def test_t_tests(self):
+        r = core.hypothesis("t_one_sample", x=[5, 6, 7, 8, 9], mu0=5)
+        self.assertAlmostEqual(r["mean"], 7)
+        self.assertLess(r["p_value"], 0.05)
+        r2 = core.hypothesis("t_welch", x=[1, 2, 3, 4], y=[10, 11, 12, 13])
+        self.assertLess(r2["p_value"], 0.001)
+        self.assertLess(r2["cohens_d"], -3)
+
+    def test_proportion_chi2_anova(self):
+        r = core.hypothesis("proportion_ci", successes=40, trials=100)
+        self.assertAlmostEqual(r["proportion"], 0.4)
+        self.assertLess(r["ci_wilson"][0], 0.4)
+        self.assertGreater(r["ci_wilson"][1], 0.4)
+        g = core.hypothesis("chi_square_gof", observed=[10, 20, 30],
+                            expected=[20, 20, 20])
+        self.assertAlmostEqual(g["chi_square"], 10)
+        self.assertAlmostEqual(g["p_value"], math.exp(-5), places=6)
+        a = core.hypothesis("anova_oneway",
+                            groups=[[1, 2, 3], [10, 11, 12], [20, 21, 22]])
+        self.assertLess(a["p_value"], 0.001)
+
+    def test_rank_and_sample_size(self):
+        r = core.hypothesis("mann_whitney", x=[1, 2, 3], y=[4, 5, 6])
+        self.assertEqual(r["U"], 0)
+        self.assertEqual(core.hypothesis(
+            "sample_size_proportion", mu0=0.05)["result"], 385)
+
+
+class Timeseries(unittest.TestCase):
+    def test_ops(self):
+        self.assertEqual(core.timeseries("deltas", [1, 4, 9])["result"], [3, 5])
+        self.assertEqual(core.timeseries(
+            "rolling_mean", [1, 2, 3, 4], window=2)["result"], [1.5, 2.5, 3.5])
+        self.assertAlmostEqual(core.timeseries(
+            "cagr", [100, 121], periods=2)["result"], 10.0)
+        self.assertEqual(core.timeseries(
+            "linear_forecast", [1, 3, 5], periods=2)["result"], [7, 9])
+        self.assertAlmostEqual(core.timeseries(
+            "autocorrelation", [1, 2, 3, 4, 5], lag=1)["result"], 1.0)
+
+
+class Bayes(unittest.TestCase):
+    def test_theorem(self):
+        # classic: prior 1%, sens 99%, spec 95% -> ~16.7%
+        r = core.bayes("theorem", prior=0.01, sensitivity=0.99, specificity=0.95)
+        self.assertAlmostEqual(r["posterior"], 0.0099 / (0.0099 + 0.0495))
+
+    def test_odds_beta_naive(self):
+        r = core.bayes("posterior_odds", prior=0.5, evidence=[3, 3])
+        self.assertAlmostEqual(r["posterior"], 0.9)
+        b = core.bayes("beta_binomial", successes=8, trials=10)
+        self.assertAlmostEqual(b["mean"], 9 / 12)
+        self.assertLess(b["credible_interval"][0], b["mean"])
+        self.assertGreater(b["credible_interval"][1], b["mean"])
+        nb = core.bayes("naive_bayes", training=[
+            {"label": "spam", "features": {"word": "free", "len": 10}},
+            {"label": "spam", "features": {"word": "free", "len": 12}},
+            {"label": "ham", "features": {"word": "meeting", "len": 50}},
+            {"label": "ham", "features": {"word": "meeting", "len": 60}},
+        ], features={"word": "free", "len": 11})
+        self.assertEqual(nb["result"], "spam")
+        self.assertGreater(nb["probabilities"]["spam"], 0.8)
+
+
+class Algebra(unittest.TestCase):
+    def test_poly(self):
+        self.assertEqual(algebra.algebra("simplify", p="x^2+2x+1")["result"],
+                         "x^2 + 2x + 1")
+        self.assertEqual(algebra.algebra(
+            "multiply", p="x+1", q="x-1")["result"], "x^2 - 1")
+        d = algebra.algebra("divide", p="x^2-1", q="x-1")
+        self.assertEqual((d["quotient"], d["remainder"]), ("x + 1", "0"))
+        self.assertEqual(algebra.algebra("derivative", p="x^3+2x")["result"],
+                         "3x^2 + 2")
+        self.assertEqual(algebra.algebra("integral", p="3x^2+2")["result"],
+                         "x^3 + 2x + C")
+        self.assertEqual(algebra.algebra(
+            "definite_integral_poly", p="x", a=0, b=2)["exact"], "2")
+        self.assertEqual(algebra.algebra(
+            "compose", p="x^2+1", q="x+1")["result"], "x^2 + 2x + 2")
+
+    def test_factor_solve(self):
+        f = algebra.algebra("factor", p="x^2-5x+6")
+        self.assertEqual(sorted(f["rational_roots"]), ["2", "3"])
+        s = algebra.algebra("solve", p="x^2-5x+6")
+        self.assertEqual([r["exact"] for r in s["result"]], ["2", "3"])
+        s2 = algebra.algebra("solve", p="x^2+1")
+        self.assertEqual(len(s2["result"]), 2)
+        self.assertAlmostEqual(abs(s2["result"][0]["imag"]), 1, places=9)
+        s3 = algebra.algebra("solve", p="2x-4")
+        self.assertEqual(s3["result"][0]["exact"], "2")
+
+    def test_systems_matrix(self):
+        r = algebra.algebra("solve_system", matrix=[[2, 1], [1, 3]],
+                            vector=[5, 10])
+        self.assertEqual(r["result"], ["1", "3"])
+        self.assertEqual(algebra.algebra(
+            "determinant", matrix=[[2, 1], [1, 3]])["exact"], "5")
+        inv = algebra.algebra("inverse_matrix", matrix=[[2, 0], [0, 4]])
+        self.assertEqual(inv["result"], [["1/2", "0"], ["0", "1/4"]])
+        self.assertEqual(algebra.algebra(
+            "rank", matrix=[[1, 2], [2, 4]])["result"], 1)
+        sr = algebra.algebra("simplify_rational", p="x^2-1", q="x-1")
+        self.assertEqual(sr["excluded_x"], ["1"])
+
+    def test_numeric_function(self):
+        r = algebra.algebra("derivative", expression="x^2", x=3)
+        self.assertAlmostEqual(r["result"], 6, places=5)
+        i = algebra.algebra("integral", expression="x", a=0, b=2)
+        self.assertAlmostEqual(i["result"], 2, places=9)
+
+
+class Board(unittest.TestCase):
+    def test_template(self):
+        t = board.board_template("counts_by_status", "default",
+                                 project="website")
+        self.assertIn("board-query", t["command"])
+        self.assertIn("project = 'website'", t["sql"])
+        self.assertEqual(board.board_template("done_open")["board"],
+                         "default")
+        # decisions_by_owner: real column is labels (JSON array), not tags
+        d = board.board_template("decisions_by_owner", "default")
+        self.assertIn("labels::text like '%decision%'", d["sql"])
+        self.assertNotIn("tags", d["sql"])
+        with self.assertRaises(core.StatsError):
+            board.board_template("counts_by_status", "evil;drop")
+        with self.assertRaises(core.StatsError):
+            board.board_template("counts_by_status", "default",
+                                 project="x'; drop table tasks; --")
+
+    def test_stats_reconcile(self):
+        r = board.board_stats(counts={"done": 269, "open": 156}, total=425,
+                              yesterday={"done": 260, "open": 165, "total": 425})
+        self.assertAlmostEqual(r["percents"]["done"], 269 / 425 * 100)
+        self.assertEqual(r["deltas_vs_yesterday"]["done"], 9)
+        with self.assertRaises(core.StatsError):
+            board.board_stats(counts={"ready": 59, "review": 28}, total=156)
+        r2 = board.board_stats(rows=[{"status": "done", "n": 3},
+                                     {"status": "ready", "n": 2}])
+        self.assertEqual(r2["total"], 5)
+
+
+class Server(unittest.TestCase):
+    def test_rpc(self):
+        code, obj = server.handle_rpc({"method": "tools/list", "id": 1})
+        names = [t["name"] for t in obj["result"]["tools"]]
+        for expected in ("evaluate", "describe", "bayes", "algebra",
+                         "board_stats", "hypothesis", "distribution"):
+            self.assertIn(expected, names)
+        code, obj = server.handle_rpc({
+            "method": "tools/call", "id": 2,
+            "params": {"name": "percent_ratio",
+                       "arguments": {"op": "percent_of", "a": 269, "b": 425}}})
+        result = json.loads(obj["result"]["content"][0]["text"])
+        self.assertAlmostEqual(result["result"], 269 / 425 * 100)
+        code, obj = server.handle_rpc({
+            "method": "tools/call", "id": 3,
+            "params": {"name": "evaluate", "arguments": {"expression": "1/0"}}})
+        self.assertTrue(obj["result"]["isError"])
+
+
+class Formatting(unittest.TestCase):
+    def test_rounding_modes(self):
+        self.assertEqual(core.fmt(2.5, 0, "half_even"), "2")
+        self.assertEqual(core.fmt(2.5, 0, "half_up"), "3")
+        self.assertEqual(core.fmt(1234567.891, 2, thousands=True), "1,234,567.89")
+
+
+if __name__ == "__main__":
+    unittest.main()
