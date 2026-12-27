@@ -31,7 +31,7 @@ rules): [skill/SKILL.md](skill/SKILL.md). Contributing:
 
 ```sh
 git clone <this-repo> && cd stats-mcp
-python3 server.py            # HTTP on :8080 — POST /mcp, GET /healthz
+python3 server.py            # HTTP on 127.0.0.1:8080 — POST /mcp, GET /healthz
 python3 server.py --stdio    # newline-delimited JSON-RPC on stdio
 python3 -m unittest discover -p 'test_*.py' -v
 ```
@@ -40,7 +40,10 @@ Or with Docker:
 
 ```sh
 docker build -t stats-mcp .
-docker run --rm -p 8080:8080 stats-mcp
+# The container binds 0.0.0.0, so a bearer token is required:
+docker run --rm -p 8080:8080 -e STATS_MCP_TOKEN=change-me stats-mcp
+curl -s localhost:8080/v1/tools/evaluate -H 'Authorization: Bearer change-me' \
+  -d '{"expression": "269/425*100", "digits": 1}' 
 ```
 
 ### Use it from an MCP client (stdio)
@@ -161,17 +164,24 @@ approximation is labelled as such in the result.
 | Env var | Default | Meaning |
 |---|---|---|
 | `PORT` | `8080` | HTTP listen port |
-| `STATS_MCP_HOST` | `0.0.0.0` | HTTP listen address (set `127.0.0.1` for local-only) |
-| `STATS_MCP_TOKENS_FILE` | unset (open) | Path to JSON `{client_name: {"token": "..."}}`; when set, every POST needs `Authorization: Bearer <token>` (constant-time compare) |
+| `STATS_MCP_HOST` | `127.0.0.1` | HTTP listen address. A non-loopback bind requires auth (below) or explicit `STATS_MCP_ALLOW_UNAUTHENTICATED=1` |
+| `STATS_MCP_TOKEN` | unset | Single bearer token; every POST needs `Authorization: Bearer <token>` |
+| `STATS_MCP_TOKENS_FILE` | unset | Path to JSON `{client_name: {"token": "..."}}` for per-client bearer tokens (constant-time compare) |
+| `STATS_MCP_ALLOW_UNAUTHENTICATED` | `0` | Explicit opt-out: allow a non-loopback bind with no token (trusted proxy/network only) |
 | `STATS_MCP_BOARDS` | `default` | Comma-separated allowlist of board names for the board tools |
 | `BOARD_QUERY_CMD` | `board-query` | Command name printed in `board_template` output |
 | `STATS_MCP_TIMEOUT_SEC` | `35` | Per-tool worker-process timeout; timed-out workers are killed |
-| `STATS_MCP_CONCURRENCY` | `8` | Max concurrent tool workers |
+| `STATS_MCP_CONCURRENCY` | `8` | Max concurrent tool workers (1–64; invalid values fail startup with a clear error) |
+| `STATS_MCP_HTTP_CONCURRENCY` | `32` | Max concurrent HTTP connections; excess gets `503` |
+| `STATS_MCP_READ_TIMEOUT_SEC` | `10` | Deadline for reading a request body; slow/incomplete bodies get `408` |
 | `STATS_MCP_MEMORY_MB` | `512` | Per-worker address-space cap |
 | `BOARD_QUERY_BIN` | unset (no execution) | If set, `board_stats` may execute this binary (argv only, no shell, 5s timeout) to fetch board rows. It must be your own read-only query tool accepting `--json --board <board> "<sql>"` and printing JSON rows. This server never holds database credentials. |
 
-**Security:** with no tokens file the server is unauthenticated —
-bind it to localhost or a private network only. Board execution is
+**Security:** HTTP binds loopback by default, and a non-loopback
+bind refuses to start without a bearer token unless you explicitly
+set `STATS_MCP_ALLOW_UNAUTHENTICATED=1`. Invalid configuration
+(port, concurrency, timeouts, token file) fails fast at startup
+with a clear error. Board execution is
 off unless you explicitly configure `BOARD_QUERY_BIN`. See
 [SECURITY.md](SECURITY.md).
 

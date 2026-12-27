@@ -3,20 +3,35 @@
 
 Transports: HTTP POST /mcp (JSON-RPC), POST /v1/tools/<name>,
 GET /healthz; or --stdio newline JSON-RPC.
-Optional bearer auth: STATS_MCP_TOKENS_FILE JSON
-{client_name: {"token": "..."}}. Unset = open, local/dev only;
-never expose an unauthenticated instance beyond localhost.
+
+HTTP binds 127.0.0.1 by default. Binding a non-loopback address
+requires bearer auth (STATS_MCP_TOKEN or STATS_MCP_TOKENS_FILE JSON
+{client_name: {"token": "..."}}) unless the operator explicitly sets
+STATS_MCP_ALLOW_UNAUTHENTICATED=1. Invalid configuration fails fast
+at startup with a clear error, never a traceback or a silent default.
 """
 import hmac
 import inspect
+import ipaddress
 import json
+import math
 import multiprocessing
 import os
-import resource
+import queue as queue_mod
+import socket
 import sys
 import threading
+import time
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
+
+try:
+    import resource  # Unix only; memory cap is best-effort elsewhere
+except ImportError:  # pragma: no cover - Windows
+    resource = None
+
+VERSION = "1.3.1"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import algebra as algebra_mod  # noqa: E402
@@ -136,66 +151,304 @@ def _schema(fn):
 
 SCHEMAS = {name: _schema(fn) for name, (fn, _) in TOOLS.items()}
 
+class ConfigError(ValueError):
+    """Invalid operator configuration; startup must fail cleanly."""
 
-_SEMAPHORE = threading.BoundedSemaphore(int(os.environ.get("STATS_MCP_CONCURRENCY", "8")))
+
+class BusyError(core.StatsError):
+    status = 503
+
+
+class ToolTimeoutError(core.StatsError):
+    status = 504
+
+
+@dataclass(frozen=True)
+class Config:
+    host: str = "127.0.0.1"
+    port: int = 8080
+    tokens: dict = field(default_factory=dict)
+    allow_unauthenticated: bool = False
+    concurrency: int = 8
+    http_concurrency: int = 32
+    timeout_sec: float = 35.0
+    memory_mb: int = 512
+    read_timeout_sec: float = 10.0
+
+
+def _env_int(env, name, default, lo, hi):
+    raw = env.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw, 10)
+    except (TypeError, ValueError):
+        raise ConfigError(f"invalid {name}={raw!r}: expected an integer "
+                          f"between {lo} and {hi}") from None
+    if not lo <= value <= hi:
+        raise ConfigError(f"invalid {name}={raw!r}: expected an integer "
+                          f"between {lo} and {hi}")
+    return value
+
+
+def _env_float(env, name, default, lo, hi):
+    raw = env.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise ConfigError(f"invalid {name}={raw!r}: expected a number "
+                          f"between {lo:g} and {hi:g}") from None
+    if not math.isfinite(value) or not lo <= value <= hi:
+        raise ConfigError(f"invalid {name}={raw!r}: expected a number "
+                          f"between {lo:g} and {hi:g}")
+    return value
+
+
+def _env_bool(env, name, default=False):
+    raw = env.get(name)
+    if raw is None or raw == "":
+        return default
+    lowered = str(raw).strip().lower()
+    if lowered in ("1", "true", "yes", "on"):
+        return True
+    if lowered in ("0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"invalid {name}={raw!r}: expected 1/0, true/false, "
+                      "yes/no, or on/off")
+
+
+def _load_tokens(env):
+    tokens = {}
+    path = env.get("STATS_MCP_TOKENS_FILE")
+    if path:
+        try:
+            with open(path) as fh:
+                data = json.load(fh)
+        except OSError as exc:
+            raise ConfigError(f"cannot read STATS_MCP_TOKENS_FILE "
+                              f"{path!r}: {exc.strerror or exc}") from None
+        except json.JSONDecodeError as exc:
+            raise ConfigError(f"invalid STATS_MCP_TOKENS_FILE {path!r}: "
+                              f"not valid JSON ({exc.msg} at line "
+                              f"{exc.lineno})") from None
+        if not isinstance(data, dict) or not data:
+            raise ConfigError("invalid STATS_MCP_TOKENS_FILE: expected a "
+                              "non-empty JSON object {client: {\"token\": "
+                              "\"...\"}}")
+        for client, entry in data.items():
+            token = entry.get("token") if isinstance(entry, dict) else entry
+            if not isinstance(token, str) or not token:
+                raise ConfigError(
+                    f"invalid STATS_MCP_TOKENS_FILE: client {client!r} "
+                    "has no non-empty string token")
+            tokens[str(client)] = token
+    single = env.get("STATS_MCP_TOKEN")
+    if single is not None and single != "":
+        if not isinstance(single, str) or not single.strip():
+            raise ConfigError("invalid STATS_MCP_TOKEN: expected a "
+                              "non-empty token")
+        tokens["default"] = single
+    return tokens
+
+
+def _is_loopback(host):
+    if host in ("localhost",):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def load_config(env=None):
+    """Parse and validate all operator configuration. Raises
+    ConfigError with an actionable message; never guesses."""
+    env = os.environ if env is None else env
+    host = env.get("STATS_MCP_HOST") or "127.0.0.1"
+    if not isinstance(host, str) or not host.strip() or " " in host:
+        raise ConfigError(f"invalid STATS_MCP_HOST={host!r}: expected an "
+                          "IP address or hostname")
+    host = host.strip()
+    config = Config(
+        host=host,
+        port=_env_int(env, "PORT", 8080, 1, 65535),
+        tokens=_load_tokens(env),
+        allow_unauthenticated=_env_bool(
+            env, "STATS_MCP_ALLOW_UNAUTHENTICATED"),
+        concurrency=_env_int(env, "STATS_MCP_CONCURRENCY", 8, 1, 64),
+        http_concurrency=_env_int(
+            env, "STATS_MCP_HTTP_CONCURRENCY", 32, 1, 256),
+        timeout_sec=_env_float(env, "STATS_MCP_TIMEOUT_SEC", 35.0,
+                               0.1, 600.0),
+        memory_mb=_env_int(env, "STATS_MCP_MEMORY_MB", 512, 64, 8192),
+        read_timeout_sec=_env_float(
+            env, "STATS_MCP_READ_TIMEOUT_SEC", 10.0, 0.1, 120.0),
+    )
+    return config
+
+
+def validate_bind(config):
+    if (not _is_loopback(config.host) and not config.tokens
+            and not config.allow_unauthenticated):
+        raise ConfigError(
+            f"refusing to bind {config.host} without authentication: set "
+            "STATS_MCP_TOKEN or STATS_MCP_TOKENS_FILE, bind 127.0.0.1, or "
+            "explicitly set STATS_MCP_ALLOW_UNAUTHENTICATED=1 if a "
+            "trusted proxy/network already restricts access")
+
+
+_config = None
+_config_lock = threading.Lock()
+_semaphore = None
+_semaphore_size = None
+
+
+def get_config():
+    global _config
+    with _config_lock:
+        if _config is None:
+            _config = load_config()
+        return _config
+
+
+def _reset_config_cache():
+    global _config, _semaphore, _semaphore_size
+    with _config_lock:
+        _config = None
+        _semaphore = None
+        _semaphore_size = None
+
+
+def _tool_semaphore(size):
+    global _semaphore, _semaphore_size
+    with _config_lock:
+        if _semaphore is None or _semaphore_size != size:
+            _semaphore = threading.BoundedSemaphore(size)
+            _semaphore_size = size
+        return _semaphore
+
 
 def _check_input(v, depth=0):
-    if depth > 12: raise core.StatsError("input nesting too deep")
-    if isinstance(v, str) and len(v) > 20000: raise core.StatsError("string too long")
+    if depth > 12:
+        raise core.StatsError("input nesting too deep")
+    if isinstance(v, str) and len(v) > 20000:
+        raise core.StatsError("string too long")
     if isinstance(v, (list, tuple)):
-        if len(v) > 10000: raise core.StatsError("array too large")
-        for x in v: _check_input(x, depth+1)
+        if len(v) > 10000:
+            raise core.StatsError("array too large")
+        for x in v:
+            _check_input(x, depth + 1)
     elif isinstance(v, dict):
-        if len(v) > 1000: raise core.StatsError("object too large")
-        for k, x in v.items(): _check_input(k, depth+1); _check_input(x, depth+1)
+        if len(v) > 1000:
+            raise core.StatsError("object too large")
+        for k, x in v.items():
+            _check_input(k, depth + 1)
+            _check_input(x, depth + 1)
+    elif isinstance(v, bool):
+        pass
     elif isinstance(v, int) and abs(v).bit_length() > 20000:
         raise core.StatsError("integer too large")
+    elif isinstance(v, float) and not math.isfinite(v):
+        raise core.StatsError("non-finite number")
 
-def _worker(name, args, q):
+
+def _worker(name, args, memory_mb, q):
     try:
-        mb = int(os.environ.get("STATS_MCP_MEMORY_MB", "512")) * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (mb, mb))
+        if resource is not None and hasattr(resource, "RLIMIT_AS"):
+            mb = memory_mb * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (mb, mb))
         q.put((True, TOOLS[name][0](**(args or {}))))
-    except BaseException as e:
-        q.put((False, f"{type(e).__name__}: {e}"[:500]))
+    except BaseException as exc:  # report, never die silently
+        q.put((False, type(exc).__name__, str(exc)[:500]))
 
-def call_tool(name, args):
-    if name not in TOOLS:
-        raise core.StatsError(f"unknown tool {name}; tools: {sorted(TOOLS)}")
-    _check_input(args or {})
-    timeout = float(os.environ.get("STATS_MCP_TIMEOUT_SEC", "35"))
-    if timeout <= 0:  # explicit local opt-out
-        return TOOLS[name][0](**(args or {}))
-    if not _SEMAPHORE.acquire(timeout=timeout):
-        raise core.StatsError("server busy: concurrency limit")
+
+def call_tool(name, args, config=None):
+    """Run one tool in an isolated spawned worker process.
+
+    Spawn (not fork) is portable and safe from the threaded HTTP
+    server; the memory cap applies where the platform supports it.
+    """
+    if not isinstance(name, str) or name not in TOOLS:
+        raise core.StatsError(f"unknown tool {name!r}; tools: "
+                              f"{sorted(TOOLS)}")
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        raise core.StatsError("tool arguments must be a JSON object")
+    _check_input(args)
+    config = config or get_config()
+    semaphore = _tool_semaphore(config.concurrency)
+    if not semaphore.acquire(timeout=config.timeout_sec):
+        raise BusyError("server busy: concurrency limit")
     try:
-        ctx = multiprocessing.get_context("fork")
-        q = ctx.Queue(1); proc = ctx.Process(target=_worker, args=(name, args or {}, q), daemon=True)
-        proc.start(); proc.join(timeout)
+        ctx = multiprocessing.get_context("spawn")
+        q = ctx.Queue(1)
+        proc = ctx.Process(target=_worker,
+                           args=(name, args, config.memory_mb, q),
+                           daemon=True)
+        proc.start()
+        try:
+            outcome = q.get(timeout=config.timeout_sec)
+        except queue_mod.Empty:
+            proc.terminate()
+            proc.join(1)
+            if proc.is_alive():
+                proc.kill()
+                proc.join(1)
+            raise ToolTimeoutError(
+                f"tool timed out after {config.timeout_sec:g}s") from None
+        proc.join(1)
         if proc.is_alive():
-            proc.terminate(); proc.join(1)
-            if proc.is_alive(): proc.kill()
-            raise core.StatsError(f"tool timed out after {timeout:g}s")
-        if q.empty(): raise core.StatsError("tool worker exited without result")
-        ok, result = q.get()
-        if not ok: raise core.StatsError(result)
+            proc.terminate()
+            proc.join(1)
+        if not outcome[0]:
+            _, err_type, message = outcome
+            if err_type in ("StatsError", "TypeError", "ValueError",
+                            "KeyError"):
+                raise core.StatsError(message)
+            raise RuntimeError(f"{err_type}: {message}")
+        result = outcome[1]
         if len(json.dumps(result, default=str)) > 2_000_000:
             raise core.StatsError("result too large")
         return result
     finally:
-        _SEMAPHORE.release()
+        semaphore.release()
 
 
-def handle_rpc(body):
-    method, mid, params = body.get("method"), body.get("id"), body.get("params") or {}
-    if method and method.startswith("notifications/"):
+def _rpc_error(mid, code, message, http_status=200):
+    return http_status, {"jsonrpc": "2.0", "id": mid,
+                         "error": {"code": code, "message": message}}
+
+
+def handle_rpc(body, config=None):
+    if not isinstance(body, dict):
+        return _rpc_error(None, -32600,
+                          "invalid request: body must be a JSON object",
+                          400)
+    method, mid, params = body.get("method"), body.get("id"), \
+        body.get("params")
+    if params is None:
+        params = {}
+    if not isinstance(method, str) or not method:
+        return _rpc_error(mid, -32600,
+                          "invalid request: method must be a string", 400)
+    if not isinstance(params, dict):
+        return _rpc_error(mid, -32602,
+                          "invalid params: params must be an object", 400)
+    if method.startswith("notifications/"):
         return 202, {}
+
     def ok(result):
         return 200, {"jsonrpc": "2.0", "id": mid, "result": result}
+
     if method == "initialize":
-        return ok({"protocolVersion": params.get("protocolVersion", "2025-03-26"),
+        return ok({"protocolVersion": params.get("protocolVersion",
+                                                 "2025-03-26"),
                    "capabilities": {"tools": {}},
-                   "serverInfo": {"name": "stats-mcp", "version": "1.3.0"}})
+                   "serverInfo": {"name": "stats-mcp",
+                                  "version": VERSION}})
     if method == "ping":
         return ok({})
     if method == "tools/list":
@@ -203,94 +456,252 @@ def handle_rpc(body):
                               "inputSchema": SCHEMAS[n]}
                              for n, (_, d) in sorted(TOOLS.items())]})
     if method == "tools/call":
+        name, arguments = params.get("name"), params.get("arguments")
+        if not isinstance(name, str) or not name:
+            return _rpc_error(mid, -32602,
+                              "invalid params: name must be a string", 400)
+        if arguments is not None and not isinstance(arguments, dict):
+            return _rpc_error(mid, -32602,
+                              "invalid params: arguments must be an "
+                              "object", 400)
         try:
-            result = call_tool(params.get("name"), params.get("arguments"))
+            result = call_tool(name, arguments, config=config)
             return ok({"content": [{"type": "text",
                                     "text": json.dumps(result)}],
                        "structuredContent": result, "isError": False})
-        except Exception as e:  # StatsError + bad-arg TypeErrors alike
-            return ok({"content": [{"type": "text", "text": str(e)[:500]}],
+        except Exception as exc:  # tool errors are MCP results, not 500s
+            return ok({"content": [{"type": "text",
+                                    "text": str(exc)[:500]}],
                        "isError": True})
-    return 200, {"jsonrpc": "2.0", "id": mid,
-                 "error": {"code": -32601, "message": str(method)}}
-
-
-def load_tokens():
-    path = os.environ.get("STATS_MCP_TOKENS_FILE")
-    if not path:
-        return {}
-    with open(path) as fh:
-        return json.load(fh)
-
-
-TOKENS = load_tokens()
+    return _rpc_error(mid, -32601, f"method not found: {method}")
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = f"stats-mcp/{VERSION}"
+
+    @property
+    def config(self):
+        return self.server.config
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(self.config.read_timeout_sec)
+        self._deadline = time.monotonic() + self.config.read_timeout_sec
+
+    def handle(self):
+        # Bound concurrent connections; excess gets an immediate 503
+        # instead of unbounded threads.
+        if not self.server.http_semaphore.acquire(blocking=False):
+            try:
+                body = b'{"error": "server busy: too many connections"}'
+                self.connection.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Retry-After: 1\r\nConnection: close\r\n"
+                    b"Content-Length: " + str(len(body)).encode() +
+                    b"\r\n\r\n" + body)
+            except OSError:
+                pass
+            finally:
+                self.close_connection = True
+            return
+        try:
+            super().handle()
+        finally:
+            self.server.http_semaphore.release()
+
     def log_message(self, *args):
         pass
 
-    def reply(self, code, obj):
+    def reply(self, code, obj, extra_headers=None):
         body = json.dumps(obj).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            for key, value in (extra_headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, socket.timeout):
+            pass
+        self.close_connection = True
 
     def authed(self):
-        if not TOKENS:
+        tokens = self.config.tokens
+        if not tokens:
             return True
         auth = self.headers.get("Authorization", "")
-        return any(hmac.compare_digest(auth, "Bearer " + v["token"])
-                   for v in TOKENS.values())
+        return any(hmac.compare_digest(auth, "Bearer " + token)
+                   for token in tokens.values())
 
     def do_GET(self):
         if urlparse(self.path).path == "/healthz":
             return self.reply(200, {"ok": True, "service": "stats-mcp",
+                                    "version": VERSION,
                                     "tools": sorted(TOOLS),
-                                    "auth": bool(TOKENS)})
+                                    "auth": bool(self.config.tokens)})
         self.reply(404, {"error": "POST /mcp or /v1/tools/<name>"})
 
-    def do_POST(self):
+    def _read_json_body(self):
+        """Return (body, error_reply) — exactly one is not None."""
+        if self.headers.get("Transfer-Encoding"):
+            return None, (400, {"error": "chunked transfer encoding "
+                                         "not supported; send "
+                                         "Content-Length"})
+        content_type = self.headers.get("Content-Type")
+        if content_type and "application/json" not in content_type.lower():
+            return None, (415, {"error": "Content-Type must be "
+                                         "application/json"})
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            return None, (411, {"error": "Content-Length required"})
         try:
-            if not self.authed():
-                return self.reply(401, {"error": "bad agent token"})
-            n = int(self.headers.get("Content-Length", 0))
-            if n > 1_000_000:
-                return self.reply(413, {"error": "body too large"})
-            body = json.loads(self.rfile.read(n) or b"{}")
-            if self.path.startswith("/v1/tools/"):
-                try:
-                    return self.reply(200, call_tool(
-                        self.path.split("/")[-1], body))
-                except Exception as e:
-                    return self.reply(400, {"error": str(e)[:500]})
-            if self.path.rstrip("/") in ("/mcp", ""):
-                code, obj = handle_rpc(body)
-                return self.reply(code, obj)
-            self.reply(404, {"error": "not found"})
-        except Exception as e:
-            self.reply(500, {"error": str(e)[:300]})
+            length = int(raw_length, 10)
+        except ValueError:
+            return None, (400, {"error": "invalid Content-Length"})
+        if length < 0:
+            return None, (400, {"error": "invalid Content-Length"})
+        if length > 1_000_000:
+            return None, (413, {"error": "body too large"})
+        chunks, remaining = [], length
+        while remaining > 0:
+            budget = self._deadline - time.monotonic()
+            if budget <= 0:
+                return None, (408, {"error": "request read timed out"})
+            self.connection.settimeout(budget)
+            try:
+                chunk = self.rfile.read1(min(remaining, 65536))
+            except (socket.timeout, TimeoutError):
+                return None, (408, {"error": "request read timed out"})
+            except (BrokenPipeError, ConnectionResetError):
+                return None, (400, {"error": "connection closed while "
+                                             "reading body"})
+            if not chunk:
+                return None, (400, {"error": "body shorter than "
+                                             "Content-Length"})
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        try:
+            body = json.loads(b"".join(chunks) or b"{}")
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return None, (400, {"error": f"invalid JSON body: {exc}"})
+        if not isinstance(body, dict):
+            return None, (400, {"error": "body must be a JSON object"})
+        return body, None
 
-    do_PUT = do_DELETE = do_PATCH = lambda s: s.reply(405, {"error": "read-only"})  # noqa: E731
+    def do_POST(self):
+        path = urlparse(self.path).path
+        is_tool = path.startswith("/v1/tools/")
+        if not is_tool and path.rstrip("/") not in ("/mcp", ""):
+            return self.reply(404, {"error": "not found"})
+        if not self.authed():
+            return self.reply(401, {"error": "bad or missing bearer "
+                                             "token"},
+                              {"WWW-Authenticate": "Bearer"})
+        body, error = self._read_json_body()
+        if error is not None:
+            return self.reply(error[0], error[1])
+        if is_tool:
+            name = unquote(path[len("/v1/tools/"):])
+            if not name or "/" in name:
+                return self.reply(404, {"error": "not found"})
+            if name not in TOOLS:
+                return self.reply(404, {"error": f"unknown tool {name!r}"})
+            try:
+                return self.reply(200, call_tool(name, body,
+                                                 config=self.config))
+            except BusyError as exc:
+                return self.reply(503, {"error": str(exc)},
+                                  {"Retry-After": "1"})
+            except ToolTimeoutError as exc:
+                return self.reply(504, {"error": str(exc)})
+            except core.StatsError as exc:
+                return self.reply(400, {"error": str(exc)[:500]})
+            except Exception as exc:  # genuine server fault
+                return self.reply(500, {"error": f"internal error: "
+                                                 f"{type(exc).__name__}"})
+        code, obj = handle_rpc(body, config=self.config)
+        return self.reply(code, obj)
+
+    def _method_not_allowed(self):
+        self.reply(405, {"error": "method not allowed"},
+                   {"Allow": "GET, POST"})
+
+    do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = \
+        _method_not_allowed
 
 
-def stdio():
+class StatsHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 128
+
+    def __init__(self, address, config):
+        self.config = config
+        self.http_semaphore = threading.BoundedSemaphore(
+            config.http_concurrency)
+        super().__init__(address, Handler)
+
+
+def make_server(config):
+    validate_bind(config)
+    return StatsHTTPServer((config.host, config.port), config)
+
+
+def stdio(config):
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
-        _, obj = handle_rpc(json.loads(line))
+        try:
+            body = json.loads(line)
+        except json.JSONDecodeError as exc:
+            _, obj = _rpc_error(None, -32700, f"parse error: {exc}")
+            print(json.dumps(obj), flush=True)
+            continue
+        _, obj = handle_rpc(body, config=config)
         if obj:
             print(json.dumps(obj), flush=True)
+    return 0
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv in (["-h"], ["--help"]):
+        print("usage: server.py [--stdio]\n"
+              "HTTP binds 127.0.0.1:8080 by default; see README "
+              "Configuration.")
+        return 0
+    if argv not in ([], ["--stdio"]):
+        print(f"error: unknown arguments: {' '.join(argv)} "
+              "(expected --stdio or none)", file=sys.stderr)
+        return 2
+    try:
+        config = load_config()
+        if argv == ["--stdio"]:
+            return stdio(config)
+        server = make_server(config)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"error: cannot bind {config.host}:{config.port}: "
+              f"{exc.strerror or exc}", file=sys.stderr)
+        return 2
+    print(f"stats-mcp {config.host}:{config.port} "
+          f"auth={bool(config.tokens)}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
 
 
 if __name__ == "__main__":
-    if "--stdio" in sys.argv:
-        stdio()
-    else:
-        port = int(os.environ.get("PORT", "8080"))
-        host = os.environ.get("STATS_MCP_HOST", "0.0.0.0")
-        print(f"stats-mcp :{port} auth={bool(TOKENS)}", flush=True)
-        ThreadingHTTPServer((host, port), Handler).serve_forever()
+    raise SystemExit(main())

@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/);
 versioning is [SemVer](https://semver.org/).
 
+## [1.3.1] - 2026-12-26
+
+### Fixed
+- Docker image now contains every module `server.py` imports
+  (previously `exact`, `chemistry`, `signal_opt`, `plotting`, and
+  `symbolic` were missing and the container could not start).
+- HTTP binds `127.0.0.1` by default; a non-loopback bind requires
+  bearer auth (`STATS_MCP_TOKEN` / `STATS_MCP_TOKENS_FILE`) or
+  explicit `STATS_MCP_ALLOW_UNAUTHENTICATED=1`.
+- Tool workers use spawn instead of Unix-only fork from the threaded
+  HTTP server; the memory cap is best-effort where unsupported.
+- HTTP read deadline, bounded concurrent connections (`503`), and
+  invalid client requests return 4xx instead of 500.
+- Invalid configuration (e.g. `STATS_MCP_CONCURRENCY=banana`) fails
+  startup cleanly with an actionable error instead of a traceback.
+
 ## [1.3.0] - 2026-12-26
 
 ### Added
