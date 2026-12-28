@@ -15,7 +15,7 @@ class DeployDemoTest(unittest.TestCase):
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
             f.write("clusters: [{name: k3s, cluster: {server: https://k3s.example:6443, "
-                    "certificate-authority-data: Q0E=}}]\n"
+                    "}}]\n"
                     "users: [{name: d, user: {token: abc123}}]\n")
             path = f.name
         k = dd.K8s(path)
