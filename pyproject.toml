@@ -1,0 +1,88 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "stats-mcp"
+version = "1.4.0"
+description = "Deterministic science and math MCP for AI agents: statistics, physics, quantum, astronomy, advanced math, and computer science. Exact, tested calculations agents can cite verbatim instead of guessing numbers."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+authors = [{ name = "ncdLabs", email = "help@ncdlabs.com" }]
+keywords = ["mcp", "statistics", "physics", "astronomy", "mathematics", "deterministic"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = []
+
+[project.optional-dependencies]
+symbolic = ["sympy>=1.12,<2"]
+
+[project.scripts]
+stats-mcp = "stats_mcp.server:main"
+
+[project.urls]
+Homepage = "https://github.com/ncdlabs/stats-mcp"
+Repository = "https://github.com/ncdlabs/stats-mcp"
+
+# The compute modules live flat at the repo root (clone-and-run and the
+# Docker image use them in place). The wheel maps them into the
+# stats_mcp package so generic module names (core, dates, ...) never
+# land at top level in site-packages. test_packaging.py asserts this
+# list stays in sync with the modules server.py imports.
+[tool.hatch.build.targets.wheel]
+packages = ["stats_mcp"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"advanced.py" = "stats_mcp/advanced.py"
+"algebra.py" = "stats_mcp/algebra.py"
+"batch.py" = "stats_mcp/batch.py"
+"board.py" = "stats_mcp/board.py"
+"chemistry.py" = "stats_mcp/chemistry.py"
+"compare.py" = "stats_mcp/compare.py"
+"compsci.py" = "stats_mcp/compsci.py"
+"core.py" = "stats_mcp/core.py"
+"dates.py" = "stats_mcp/dates.py"
+"exact.py" = "stats_mcp/exact.py"
+"physics.py" = "stats_mcp/physics.py"
+"physics_em.py" = "stats_mcp/physics_em.py"
+"plotting.py" = "stats_mcp/plotting.py"
+"quantum_astro.py" = "stats_mcp/quantum_astro.py"
+"server.py" = "stats_mcp/server.py"
+"signal_opt.py" = "stats_mcp/signal_opt.py"
+"symbolic.py" = "stats_mcp/symbolic.py"
+"units.py" = "stats_mcp/units.py"
+"skill/SKILL.md" = "stats_mcp/skill/SKILL.md"
+
+[tool.hatch.build.targets.sdist]
+packages = ["stats_mcp"]
+
+[tool.hatch.build.targets.sdist.force-include]
+"advanced.py" = "advanced.py"
+"algebra.py" = "algebra.py"
+"batch.py" = "batch.py"
+"board.py" = "board.py"
+"chemistry.py" = "chemistry.py"
+"compare.py" = "compare.py"
+"compsci.py" = "compsci.py"
+"core.py" = "core.py"
+"dates.py" = "dates.py"
+"exact.py" = "exact.py"
+"physics.py" = "physics.py"
+"physics_em.py" = "physics_em.py"
+"plotting.py" = "plotting.py"
+"quantum_astro.py" = "quantum_astro.py"
+"server.py" = "server.py"
+"signal_opt.py" = "signal_opt.py"
+"symbolic.py" = "symbolic.py"
+"units.py" = "units.py"
+"skill/SKILL.md" = "skill/SKILL.md"
+"server.json" = "server.json"
+"test_packaging.py" = "test_packaging.py"

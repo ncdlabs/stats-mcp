@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "description": "Deterministic science and math MCP: statistics, physics, quantum, astronomy, advanced math, CS. Exact, tested, offline, zero-dependency.",
+  "name": "io.github.ncdlabs/stats-mcp",
+  "packages": [
+    {
+      "identifier": "stats-mcp",
+      "registryType": "pypi",
+      "transport": {
+        "type": "stdio"
+      },
+      "version": "1.4.0",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "--stdio"
+        }
+      ]
+    }
+  ],
+  "repository": {
+    "source": "github",
+    "url": "https://github.com/ncdlabs/stats-mcp"
+  },
+  "title": "Stats MCP",
+  "version": "1.4.0"
+}

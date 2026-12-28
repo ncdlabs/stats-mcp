@@ -1,5 +1,7 @@
 # stats-mcp — deterministic science & math for LLM agents
 
+<!-- mcp-name: io.github.ncdlabs/stats-mcp -->
+
 LLMs are fluent and bad at arithmetic — and at physics, astronomy,
 advanced math, and computer-science formulas. stats-mcp is a
 science MCP, usable well beyond any one agent framework: an
@@ -30,7 +32,17 @@ rules): [skill/SKILL.md](skill/SKILL.md). Contributing:
 ## Quick start
 
 ```sh
-git clone <this-repo> && cd stats-mcp
+pip install stats-mcp
+stats-mcp --stdio            # newline-delimited JSON-RPC on stdio
+stats-mcp                    # HTTP on 127.0.0.1:8080
+```
+
+Or without installing: `uvx stats-mcp --stdio`. Optional symbolic tool: `pip install 'stats-mcp[symbolic]'`.
+
+From source:
+
+```sh
+git clone https://github.com/ncdlabs/stats-mcp && cd stats-mcp
 python3 server.py            # HTTP on 127.0.0.1:8080 — POST /mcp, GET /healthz
 python3 server.py --stdio    # newline-delimited JSON-RPC on stdio
 python3 -m unittest discover -p 'test_*.py' -v
@@ -54,8 +66,8 @@ Most MCP clients accept a config like:
 {
   "mcpServers": {
     "stats": {
-      "command": "python3",
-      "args": ["/path/to/stats-mcp/server.py", "--stdio"]
+      "command": "uvx",
+      "args": ["stats-mcp", "--stdio"]
     }
   }
 }
@@ -219,7 +231,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 483 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 489 known-value tests
 ```
 
 Tests pin special functions and statistics against independently
