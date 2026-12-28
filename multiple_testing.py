@@ -1,5 +1,5 @@
 """Multiple-comparison p-value adjustments (Holm and Benjamini-Hochberg)."""
-from core import StatsError, fmt, num
+from core import StatsError, _adjust_pvalues, fmt, num
 
 _MAX_PVALUES = 10_000
 
@@ -29,23 +29,8 @@ def multiple_testing(p_values, method="holm", alpha=0.05, digits=None,
     if digits is not None:
         fmt(0.0, digits, rounding)
 
-    ordered = sorted(enumerate(values), key=lambda item: item[1])
     m = len(values)
-    adjusted_sorted = [0.0] * m
-    if method == "holm":
-        running_max = 0.0
-        for i, (_, p) in enumerate(ordered):
-            running_max = max(running_max, (m - i) * p)
-            adjusted_sorted[i] = min(1.0, running_max)
-    else:
-        running_min = 1.0
-        for i in range(m - 1, -1, -1):
-            running_min = min(running_min, ordered[i][1] * m / (i + 1))
-            adjusted_sorted[i] = min(1.0, running_min)
-
-    adjusted = [0.0] * m
-    for (original_index, _), value in zip(ordered, adjusted_sorted):
-        adjusted[original_index] = value
+    adjusted = _adjust_pvalues(values, method)
     rejected = [value <= alpha for value in adjusted]
     out = {"method": method, "n": m, "alpha": alpha,
            "p_values": values, "adjusted_p_values": adjusted,

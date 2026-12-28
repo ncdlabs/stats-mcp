@@ -105,10 +105,10 @@ _33 tools. This table is generated from the `TOOLS` registry in `server.py` by `
 | `percent_ratio` | Percent of/change, percentage points, apply-percent, ratio simplify/scale, proportion solve, rates, markup/margin, weighted average |
 | `describe` | n, sum, mean, median, mode, quartiles/IQR, percentiles, variance/SD (population + sample), MAD, skewness, kurtosis, trimmed/geometric/harmonic means, CV, SEM, z-scores, IQR outliers |
 | `distribution` | Normal, binomial, Poisson, exponential, uniform, beta, gamma, chi-square, Student t, F — pdf/pmf, cdf, sf, quantile, mean, variance |
-| `correlation` | Pearson, Spearman, Kendall tau-b, covariance; rank-correlation p-values and approximate CIs |
-| `regression` | OLS simple/polynomial/multiple: coefficients, SE, t, p, R²/adj-R², residuals, prediction + prediction intervals |
-| `logistic_regression` | One-feature logistic regression (Newton) |
-| `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Mann–Whitney and Wilcoxon (exact small-sample or normal approximation), mean/median/variance/SD/proportion CIs, Cohen's d / Hedges g, CI-precision sample size |
+| `correlation` | Pearson, Spearman, Kendall tau-b, covariance; asymptotic or permutation p-values and Fisher-z or seeded percentile-bootstrap CIs for rank correlations |
+| `regression` | OLS simple/polynomial/multiple: classical and optional HC3 robust SE, t/p, R²/adj-R², residuals, prediction + prediction intervals |
+| `logistic_regression` | One-feature logistic regression (Newton) with Wald coefficient and odds-ratio confidence intervals |
+| `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Kruskal–Wallis and Friedman with Dunn/Wilcoxon post-hoc comparisons adjusted by Holm/BH, Mann–Whitney, Wilcoxon, CIs and effect sizes |
 | `power_analysis` | Normal-approximation power or required sample size for one/two-sample mean, paired mean, and one/two-proportion tests |
 | `survival` | Kaplan-Meier survival curves and median with log-log Greenwood CIs, log-rank test, binary-group Cox hazard ratio |
 | `multiple_testing` | Holm family-wise error and Benjamini-Hochberg false-discovery-rate p-value adjustments |
@@ -141,9 +141,16 @@ call; the examples are executed by the test suite, so they cannot
 silently rot.
 
 Conventions: quantiles are type-7 linear interpolation; sample
-variance/SD use n−1 and are labelled; Mann–Whitney/Wilcoxon p-values
-use the normal approximation (labelled in output); every
-approximation is labelled as such in the result.
+variance/SD use n−1 and are labelled; small-sample Mann–Whitney and
+Wilcoxon use exact permutations when within the cap, otherwise a labelled
+normal approximation. Rank-correlation permutation tests enumerate all
+orders through n=8, then use seeded Monte Carlo with a plus-one correction;
+bootstrap CIs are seeded percentile intervals. Kruskal–Wallis post-hoc tests
+use Dunn's rank comparison; Friedman post-hoc tests use paired Wilcoxon,
+with all pairwise p-values adjusted by Holm or Benjamini–Hochberg. Linear
+HC3 tests use a t reference with residual degrees of freedom; logistic
+coefficient and odds-ratio intervals use a Wald normal approximation.
+Every approximation is labelled in the result.
 
 ## Examples
 
@@ -245,7 +252,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 521 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 525 known-value tests
 ```
 
 Tests pin special functions and statistics against independently
