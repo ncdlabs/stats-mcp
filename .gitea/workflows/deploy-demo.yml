@@ -24,11 +24,6 @@ jobs:
         run: |
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"269/425*100","digits":1}}}' \
             | python3 server.py --stdio | grep -q '63.3'
-      - name: Install kubectl
-        run: |
-          curl -fsSLO https://dl.k8s.io/release/v1.32.0/bin/linux/amd64/kubectl
-          echo "$(curl -fsSL https://dl.k8s.io/release/v1.32.0/bin/linux/amd64/kubectl.sha256)  kubectl" | sha256sum -c -
-          install -m 0755 kubectl /usr/local/bin/kubectl
       - name: Deploy staging then prod
         env:
           KUBECONFIG_B64: ${{ secrets.KUBECONFIG_MCP_DEMO }}
