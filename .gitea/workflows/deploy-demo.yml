@@ -32,5 +32,5 @@ jobs:
           printf '%s' "$KUBECONFIG_B64" | base64 -d > /tmp/kubeconfig
           export KUBECONFIG=/tmp/kubeconfig
           python3 scripts/deploy_demo.py
-      - name: Public health check
-        run: curl -fsS --max-time 15 https://mcp.ncdlabs.com/healthz
+      # No public health check: runners cannot resolve mcp.ncdlabs.com
+      # (run 24298). Staging smoke + prod rollout above are the gate.
