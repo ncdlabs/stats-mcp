@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check README tool table is generated and current
+        run: python3 scripts/update_readme_tools.py --check
       - name: Run tests
         run: python3 -m unittest discover -p 'test_*.py'
       - name: Smoke test stdio transport

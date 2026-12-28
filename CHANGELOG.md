@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/);
 versioning is [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- README tool table is generated from the `TOOLS` registry
+  (`scripts/update_readme_tools.py`): membership, order, and count
+  update automatically, hand-written descriptions are preserved,
+  and CI (`--check` step plus `test_readme_tools.py`) fails when
+  the table drifts from the registry.
+
 ## [1.4.0] - 2026-12-27
 
 ### Added
