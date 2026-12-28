@@ -1,0 +1,41 @@
+name: Bug report
+description: A calculation is wrong, a tool errors, or behavior does not match the docs
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the exact tool name and arguments, and the verbatim `formatted` output you got.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: The correct value and how you know (reference, textbook, independent calculation).
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: e.g. 1.4.0, or the git commit if running from source
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      options:
+        - stdio (pip / uvx)
+        - HTTP (self-hosted)
+        - Hosted demo (mcp.ncdlabs.com)
+        - Library import
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, MCP client (Claude, Cursor, custom, ...)
