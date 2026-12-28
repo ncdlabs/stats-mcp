@@ -1,0 +1,128 @@
+name: Publish to PyPI
+
+# Auto-publish on every push to main (which arrives here via the Gitea
+# mirror), but only after the full test suite passes on that commit,
+# and only when pyproject's version is not already on PyPI. PyPI
+# versions are immutable, so a push that does not bump the version is
+# a green no-op; bump the version (pyproject.toml, server.json,
+# server.py, stats_mcp/__init__.py -- test_packaging.py enforces they
+# agree) and the next push to main publishes it.
+#
+# Auth is PyPI Trusted Publishing (OIDC): no API token or secret is
+# stored anywhere. One-time setup on PyPI (account owner only):
+#   https://pypi.org/manage/account/publishing/ -> Add a new pending
+#   publisher: project "stats-mcp", owner "ncdlabs", repository
+#   "stats-mcp", workflow "publish-pypi.yml", environment "pypi".
+# Until that exists the publish job fails loudly; re-run this
+# workflow (Actions > Publish to PyPI > Run workflow) afterwards.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test (publish gate)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run tests
+        run: python -m unittest discover -p 'test_*.py'
+      - name: Smoke test stdio transport
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"269/425*100","digits":1}}}' \
+            | python server.py --stdio | grep -q '63.3'
+
+  build:
+    name: Build distributions
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check whether this version is already on PyPI
+        id: version
+        run: |
+          python - <<'EOF'
+          import os
+          import tomllib
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          with open("pyproject.toml", "rb") as fh:
+              project = tomllib.load(fh)["project"]
+          name, version = project["name"], project["version"]
+          url = "https://pypi.org/pypi/{}/{}/json".format(
+              urllib.parse.quote(name), urllib.parse.quote(version))
+          try:
+              with urllib.request.urlopen(url, timeout=30) as resp:
+                  status = resp.status
+          except urllib.error.HTTPError as exc:
+              status = exc.code
+          if status == 200:
+              publish = "false"
+              print(f"{name} {version} is already on PyPI; nothing to do. "
+                    "Bump the version to publish a new release.")
+          elif status == 404:
+              publish = "true"
+              print(f"{name} {version} is not on PyPI yet; will publish.")
+          else:
+              raise SystemExit(f"PyPI version check failed: HTTP {status} for {url}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"publish={publish}\nversion={version}\n")
+          EOF
+      - name: Build wheel and sdist
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+          python -m twine check dist/*
+      - name: Upload distributions
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/stats-mcp/
+    permissions:
+      # Mandatory for PyPI Trusted Publishing; only this job gets it,
+      # and it runs no build/test code -- it only uploads artifacts.
+      id-token: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Publish to PyPI (Trusted Publishing, no token)
+        uses: pypa/gh-action-pypi-publish@release/v1

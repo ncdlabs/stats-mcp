@@ -46,3 +46,16 @@ python3 server.py --stdio    # newline JSON-RPC for local MCP clients
 
 Keep them focused: one tool/op family per PR where practical. CI runs
 the full test suite on Python 3.11–3.13; it must be green.
+
+## Releasing to PyPI
+
+Automatic. Every push to `main` runs
+`.github/workflows/publish-pypi.yml` on GitHub (main arrives there via
+the Gitea mirror): full test suite first, then -- only if
+`pyproject.toml`'s version is not already on PyPI -- build, `twine
+check`, and upload via PyPI Trusted Publishing (OIDC, no stored
+token). PyPI versions are immutable, so a push without a version bump
+is a green no-op. To release: bump the version in `pyproject.toml`,
+`server.json`, `server.py`, and `stats_mcp/__init__.py` (the packaging
+tests enforce they agree), note it in `CHANGELOG.md`, and merge to
+main.

@@ -12,6 +12,9 @@ versioning is [SemVer](https://semver.org/).
   update automatically, hand-written descriptions are preserved,
   and CI (`--check` step plus `test_readme_tools.py`) fails when
   the table drifts from the registry.
+- PyPI auto-publish: pushes to main run the full test suite on
+  GitHub, then publish to PyPI via Trusted Publishing (no stored
+  token) when the version is not already published.
 
 ## [1.4.0] - 2026-12-27
 
