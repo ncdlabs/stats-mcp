@@ -203,7 +203,9 @@ class HttpTests(unittest.TestCase):
             while True:
                 try:
                     chunk = sock.recv(65536)
-                except ConnectionResetError:
+                except ConnectionError:
+                    # Windows may raise ConnectionAbortedError (WinError
+                    # 10053) when the server closes after sending a response.
                     break
                 if not chunk:
                     break

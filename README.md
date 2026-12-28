@@ -4,6 +4,8 @@
 [![PyPI](https://img.shields.io/pypi/v/stats-mcp)](https://pypi.org/project/stats-mcp/)
 [![Python](https://img.shields.io/pypi/pyversions/stats-mcp)](https://pypi.org/project/stats-mcp/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![MCP](https://img.shields.io/badge/MCP-server-4a7dff)](https://modelcontextprotocol.io)
+[![Dependencies](https://img.shields.io/badge/dependencies-stdlib--only-brightgreen)](#quick-start)
 
 <!-- mcp-name: io.github.ncdlabs/stats-mcp -->
 
