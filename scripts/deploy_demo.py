@@ -23,9 +23,9 @@ def cm_name(sha):
 class K8s:
     def __init__(self, kubeconfig):
         text = open(kubeconfig, encoding="utf-8").read()
-        self.server = re.search(r"server:\s*(\S+)", text).group(1).rstrip("/")
-        self.token = re.search(r"token:\s*(\S+)", text).group(1)
-        ca = re.search(r"certificate-authority-data:\s*(\S+)", text)
+        self.server = re.search(r"server:\s*([^\s,}\]]+)", text).group(1).rstrip("/")
+        self.token = re.search(r"token:\s*([^\s,}\]]+)", text).group(1)
+        ca = re.search(r"certificate-authority-data:\s*([^\s,}\]]+)", text)
         ctx = ssl.create_default_context()
         if ca:
             fd, path = tempfile.mkstemp()

@@ -11,5 +11,15 @@ class DeployDemoTest(unittest.TestCase):
         self.assertIn("server.py", files)
         self.assertIn("batch.py", files)
         self.assertFalse([f for f in files if f.startswith("test_")])
+    def test_kubeconfig_flow_style_parse(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            f.write("clusters: [{name: k3s, cluster: {server: https://k3s.example:6443, "
+                    "}}]\n"
+                    "users: [{name: d, user: {token: abc123}}]\n")
+            path = f.name
+        k = dd.K8s(path)
+        self.assertEqual(k.server, "https://k3s.example:6443")
+        self.assertEqual(k.token, "abc123")
 if __name__ == "__main__":
     unittest.main()
