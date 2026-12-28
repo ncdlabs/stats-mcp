@@ -72,6 +72,30 @@ class PackagingTest(unittest.TestCase):
             f"<!-- mcp-name: {self.server_json['name']} -->", self.readme)
         self.assertNotIn("<this-repo>", self.readme)
 
+    def test_pypi_auto_publish_workflow(self):
+        # Push to main -> tests -> publish, tokenless. The workflow
+        # filename and environment are part of the PyPI Trusted
+        # Publisher identity; renaming either breaks publishing.
+        wf = _read(os.path.join(
+            ".github", "workflows", "publish-pypi.yml"))
+        self.assertIn("push:", wf)
+        self.assertIn("branches: [main]", wf)
+        self.assertIn("workflow_dispatch:", wf)
+        # Tests gate the build, the build gates the publish.
+        self.assertIn("needs: test", wf)
+        self.assertIn("needs: build", wf)
+        self.assertIn("python -m unittest discover", wf)
+        # Immutable versions: already-published is a green no-op.
+        self.assertIn("already on PyPI", wf)
+        self.assertIn("needs.build.outputs.publish == 'true'", wf)
+        # Trusted Publishing only: OIDC permission, pypi environment,
+        # and no stored token/password anywhere in the workflow.
+        self.assertIn("id-token: write", wf)
+        self.assertIn("name: pypi", wf)
+        self.assertIn("pypa/gh-action-pypi-publish@release/v1", wf)
+        self.assertNotIn("secrets.", wf)
+        self.assertNotIn("password:", wf)
+
     def test_readme_test_count_matches_suite(self):
         match = re.search(r"# (\d+) known-value tests", self.readme)
         self.assertIsNotNone(match)
