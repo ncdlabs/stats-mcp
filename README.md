@@ -92,7 +92,7 @@ signatures, so they always match the callable surface.
 | `bayes` | Bayes theorem, posterior-odds updating, Beta-binomial posterior + credible interval + predictive, Bayes factor, naive Bayes (categorical + Gaussian) |
 | `algebra` | Polynomial simplify/factor/solve (exact rational + numeric), linear systems, determinant/inverse/rank, matrix multiply, compose, derivative/integral, rational-expression simplification |
 | `dates` | Strict-ISO date/datetime diff & add (month-end clamp), business days with holidays, age, weekday, duration breakdown — reference dates are inputs, never "now"; fixed offsets only, no named zones/DST |
-| `units` | Conversion across length, mass, volume, area, speed, time, data (SI vs IEC), energy, pressure, temperature |
+| `units` | Conversion across length, mass, volume, area, speed, time, data (SI vs IEC), energy, pressure, temperature; plus dimensional analysis — `dimension`/`dimensional_check`/`quantity` parse compound units (`kg*m/s^2`, `N`, `kWh`), do quantity arithmetic, and refuse mismatched dimensions on add/sub/compare |
 | `currency` | Conversion at a caller-supplied rate (echoed with source/date, never fetched), formatting with ISO minor units, exact-cent bill splitting with tip/tax, compound growth, loan payment, NPV, IRR |
 | `compare` | Absolute/relative/symmetric differences, ratio & fold change; Wilson & Clopper–Pearson proportion CIs; odds/risk ratios with CIs + Fisher exact; Poisson rate CI; Fisher-z correlation CI; mean-difference CI; Theil–Sen & weighted regression |
 | `physics` | General physics (SI, op selects equation): kinematics/SUVAT, projectile, dynamics/friction/incline, energy/work/power, momentum/collisions, rotation/inertia/rolling, gravitation/orbits/escape, fluids (hydrostatic/buoyancy/Bernoulli/Poiseuille), SHM, thermo (ideal gas, Carnot, adiabatic), waves/Doppler/standing waves, optics (Snell, lens/mirror, diffraction), electricity/magnetism, AC circuits/resonance |
@@ -104,10 +104,15 @@ signatures, so they always match the callable surface.
 | `signal` | DFT/FFT, windows, PSD, convolution/correlation, smoothing, peak detection, FIR filtering/design |
 | `optimization` | Nelder-Mead, bounded/gradient optimization, nonlinear least squares, linear programming, convergence diagnostics |
 | `plot` | Deterministic SVG line/scatter/bar/histogram/function plots plus underlying data and normalized spec |
-| `symbolic` | Optional SymPy extra: simplify/expand/factor/solve/differentiate/integrate/limit/series/substitute/LaTeX; AST allowlist (never eval/sympify), isolated timeout, honest unavailable without `requirements-symbolic.txt` |
+| `symbolic` | Optional SymPy extra: simplify/expand/factor/solve/differentiate/integrate/limit/series/substitute/apart/together/cancel/trigsimp/roots/summation/product/dsolve (exact ODEs with initial conditions)/LaTeX; AST allowlist (never eval/sympify), isolated timeout, honest unavailable without `requirements-symbolic.txt` |
 | `board_template` | Deterministic SQL templates for a task-board table (`tasks`: status/assignee/project/created_at) plus the exact command for your own read-only board-query tool |
 | `board_stats` | Verbatim board counts/percents/deltas from caller-supplied counts or rows; stage sums are checked against the total — a mismatch is an error, never adjusted |
 | `format_number` | Deterministic formatting: digits, rounding mode, thousands separators, percent |
+| `batch` | Chained calls in one request: steps run server-side in order and arguments may reference earlier results as `{"$ref": "step_id.result"}`, so intermediates never pass through the model; `on_error` stop/continue, dependents of a failed step are skipped, never fed placeholders |
+
+Every tool's `tools/list` description ends with a worked `Example:`
+call; the examples are executed by the test suite, so they cannot
+silently rot.
 
 Conventions: quantiles are type-7 linear interpolation; sample
 variance/SD use n−1 and are labelled; Mann–Whitney/Wilcoxon p-values
@@ -152,6 +157,20 @@ approximation is labelled as such in the result.
 {"op": "convert", "amount": 100, "rate": 0.92,
  "from_code": "USD", "to_code": "EUR"}
 // -> {"result": 92.0, "exact": "92.00", "formatted": "€92.00 EUR"}
+
+// Batch: chain server-side, intermediates never pass through the model
+// POST /v1/tools/batch
+{"steps": [
+  {"id": "d", "tool": "describe", "arguments": {"values": [1, 2, 3, 4]}},
+  {"id": "p", "tool": "percent_ratio",
+   "arguments": {"op": "percent_of", "a": {"$ref": "d.mean"}, "b": 10}}]}
+// -> both results + formatted lines; on_error: "stop" (default) | "continue"
+
+// Dimensional analysis: units that check themselves
+// POST /v1/tools/units
+{"op": "quantity", "operation": "mul",
+ "a": {"value": 2, "unit": "kg"}, "b": {"value": 3, "unit": "m/s^2"},
+ "to_unit": "N"}   // -> "2.0 kg * 3.0 m/s^2 = 6.0 N"; m + s is an error
 
 // Compare: every flavour of "how different", in one call
 // POST /v1/tools/compare
@@ -200,7 +219,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 433 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 483 known-value tests
 ```
 
 Tests pin special functions and statistics against independently
