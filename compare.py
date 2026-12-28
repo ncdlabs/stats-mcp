@@ -241,11 +241,25 @@ def _risk_ratio(a, b, c, d, conf, digits, rounding):
     rd = p1 - p2
     rd_se = math.sqrt(p1 * (1 - p1) / (a + b) + p2 * (1 - p2) / (c + d))
     rd_margin = _zcrit(conf) * rd_se
+    rd_ci = [rd - rd_margin, rd + rd_margin]
+    nnt = math.ceil(1 / abs(rd)) if rd < 0 else None
+    nnh = math.ceil(1 / rd) if rd > 0 else None
+    nnt_ci = nnh_ci = None
+    nnt_nnh_note = None
+    if rd_ci[1] < 0:
+        nnt_ci = [1 / abs(rd_ci[0]), 1 / abs(rd_ci[1])]
+    elif rd_ci[0] > 0:
+        nnh_ci = [1 / rd_ci[1], 1 / rd_ci[0]]
+    elif rd_ci[0] <= 0 <= rd_ci[1]:
+        nnt_nnh_note = ("risk-difference CI includes zero; NNT/NNH "
+                        "intervals are unbounded and cross benefit/harm")
     out = {"risk_ratio": risk_ratio, "ci": [lo, hi], "confidence": conf,
            "log_risk_ratio": math.log(risk_ratio), "se_log": se,
            "risk_group1": p1, "risk_group2": p2,
            "risk_difference": rd,
-           "risk_difference_ci": [rd - rd_margin, rd + rd_margin],
+           "risk_difference_ci": rd_ci,
+           "nnt": nnt, "nnt_ci": nnt_ci,
+           "nnh": nnh, "nnh_ci": nnh_ci,
            "table": [[a, b], [c, d]],
            "fisher_exact_p_two_sided": _fisher_two_sided(a, b, c, d),
            "method": "log-method RR CI; Wald risk-difference CI; Fisher exact p",
@@ -254,9 +268,23 @@ def _risk_ratio(a, b, c, d, conf, digits, rounding):
         out["note"] = ("zero cell: Haldane-Anscombe +0.5 applied to RR/CI; "
                        "risks, risk difference and Fisher p use the "
                        "original table")
+    if nnt_nnh_note:
+        out["nnt_nnh_note"] = nnt_nnh_note
     out["formatted"] = _ci_text(
         f"RR={fmt(risk_ratio, digits, rounding)}", lo, hi, conf,
         digits, rounding) + f", Fisher p={fmt(out['fisher_exact_p_two_sided'], digits, rounding)}"
+    if nnt is not None:
+        out["formatted"] += f", NNT={nnt}"
+        if nnt_ci is not None:
+            out["formatted"] += (f" (CI [{fmt(nnt_ci[0], digits, rounding)}, "
+                                 f"{fmt(nnt_ci[1], digits, rounding)}])")
+    elif nnh is not None:
+        out["formatted"] += f", NNH={nnh}"
+        if nnh_ci is not None:
+            out["formatted"] += (f" (CI [{fmt(nnh_ci[0], digits, rounding)}, "
+                                 f"{fmt(nnh_ci[1], digits, rounding)}])")
+    if nnt_nnh_note:
+        out["formatted"] += "; NNT/NNH CI unbounded (risk difference includes zero)"
     return out
 
 

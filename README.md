@@ -96,7 +96,7 @@ signatures, so they always match the callable surface.
 
 <!-- BEGIN GENERATED: tools (scripts/update_readme_tools.py) -->
 
-_30 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
+_33 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
 
 | Tool | What it does |
 |---|---|
@@ -105,17 +105,20 @@ _30 tools. This table is generated from the `TOOLS` registry in `server.py` by `
 | `percent_ratio` | Percent of/change, percentage points, apply-percent, ratio simplify/scale, proportion solve, rates, markup/margin, weighted average |
 | `describe` | n, sum, mean, median, mode, quartiles/IQR, percentiles, variance/SD (population + sample), MAD, skewness, kurtosis, trimmed/geometric/harmonic means, CV, SEM, z-scores, IQR outliers |
 | `distribution` | Normal, binomial, Poisson, exponential, uniform, beta, gamma, chi-square, Student t, F — pdf/pmf, cdf, sf, quantile, mean, variance |
-| `correlation` | Pearson, Spearman, Kendall tau-b, covariance |
+| `correlation` | Pearson, Spearman, Kendall tau-b, covariance; rank-correlation p-values and approximate CIs |
 | `regression` | OLS simple/polynomial/multiple: coefficients, SE, t, p, R²/adj-R², residuals, prediction + prediction intervals |
 | `logistic_regression` | One-feature logistic regression (Newton) |
-| `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Mann–Whitney, Wilcoxon, CIs, Cohen's d / Hedges g, required sample size |
+| `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Mann–Whitney and Wilcoxon (exact small-sample or normal approximation), mean/median/variance/SD/proportion CIs, Cohen's d / Hedges g, CI-precision sample size |
+| `power_analysis` | Normal-approximation power or required sample size for one/two-sample mean, paired mean, and one/two-proportion tests |
+| `survival` | Kaplan-Meier survival curves and median with log-log Greenwood CIs, log-rank test, binary-group Cox hazard ratio |
+| `multiple_testing` | Holm family-wise error and Benjamini-Hochberg false-discovery-rate p-value adjustments |
 | `timeseries` | Deltas, percent changes, rolling mean/median/SD, EMA, CAGR, compound projection, linear & moving-average forecasts, autocorrelation, index rebasing |
 | `bayes` | Bayes theorem, posterior-odds updating, Beta-binomial posterior + credible interval + predictive, Bayes factor, naive Bayes (categorical + Gaussian) |
 | `algebra` | Polynomial simplify/factor/solve (exact rational + numeric), linear systems, determinant/inverse/rank, matrix multiply, compose, derivative/integral, rational-expression simplification |
 | `dates` | Strict-ISO date/datetime diff & add (month-end clamp), business days with holidays, age, weekday, duration breakdown — reference dates are inputs, never "now"; fixed offsets only, no named zones/DST |
 | `units` | Conversion across length, mass, volume, area, speed, time, data (SI vs IEC), energy, pressure, temperature; plus dimensional analysis — `dimension`/`dimensional_check`/`quantity` parse compound units (`kg*m/s^2`, `N`, `kWh`), do quantity arithmetic, and refuse mismatched dimensions on add/sub/compare |
 | `currency` | Conversion at a caller-supplied rate (echoed with source/date, never fetched), formatting with ISO minor units, exact-cent bill splitting with tip/tax, compound growth, loan payment, NPV, IRR |
-| `compare` | Absolute/relative/symmetric differences, ratio & fold change; Wilson & Clopper–Pearson proportion CIs; odds/risk ratios with CIs + Fisher exact; Poisson rate CI; Fisher-z correlation CI; mean-difference CI; Theil–Sen & weighted regression |
+| `compare` | Absolute/relative/symmetric differences, ratio & fold change; Wilson & Clopper–Pearson proportion CIs; odds/risk ratios with CIs + Fisher exact; risk difference with NNT/NNH; Poisson rate CI; Fisher-z correlation CI; mean-difference CI; Theil–Sen & weighted regression |
 | `physics` | General physics (SI, op selects equation): kinematics/SUVAT, projectile, dynamics/friction/incline, energy/work/power, momentum/collisions, rotation/inertia/rolling, gravitation/orbits/escape, fluids (hydrostatic/buoyancy/Bernoulli/Poiseuille), SHM, thermo (ideal gas, Carnot, adiabatic), waves/Doppler/standing waves, optics (Snell, lens/mirror, diffraction), electricity/magnetism, AC circuits/resonance |
 | `quantum_astro` | Quantum basics (photon E=hf, de Broglie, uncertainty, Bohr/Rydberg, blackbody/Wien/Stefan-Boltzmann, photoelectric, Compton), relativity (gamma, dilation/contraction, E²=(pc)²+(mc²)², velocity addition, Doppler), astronomy (Kepler, vis-viva, magnitudes/distance modulus, parallax, Hubble, Schwarzschild, Roche/Hill, synodic, angular size, stellar L/R/T); CODATA/IAU constants labelled |
 | `advanced_math` | Numeric calculus on expressions (derivative, adaptive-Simpson integral, root-finding, extrema, limits, Taylor, series, ODE RK4 — approximations labelled with method/error), vectors, complex numbers, triangle/geometry/trig, eigenvalues, least squares, interpolation |
@@ -242,7 +245,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 505 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 521 known-value tests
 ```
 
 Tests pin special functions and statistics against independently

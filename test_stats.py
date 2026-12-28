@@ -112,6 +112,40 @@ class Distributions(unittest.TestCase):
         self.assertAlmostEqual(core.distribution(
             "gamma", "mean", a=3, scale=2)["result"], 6)
 
+    def test_f_variance_when_defined(self):
+        # F(5, 10): 2*d2^2*(d1+d2-2) /
+        # (d1*(d2-2)^2*(d2-4)) = 65/48.
+        self.assertAlmostEqual(
+            core.distribution("f", "variance", df=5, df2=10)["result"],
+            65 / 48)
+        for df2 in (2, 4):
+            with self.assertRaises(core.StatsError):
+                core.distribution("f", "variance", df=5, df2=df2)
+
+    def test_pdf_support_boundaries(self):
+        # Finite endpoint limits must be returned at the support boundary.
+        self.assertEqual(core.distribution(
+            "beta", "pdf", 0, a=1, b=1)["result"], 1.0)
+        self.assertEqual(core.distribution(
+            "beta", "pdf", 1, a=1, b=1)["result"], 1.0)
+        self.assertEqual(core.distribution(
+            "gamma", "pdf", 0, a=1, scale=2)["result"], 0.5)
+        self.assertEqual(core.distribution(
+            "f", "pdf", 0, df=2, df2=5)["result"], 1.0)
+
+    def test_infinite_pdf_at_support_boundary_is_an_error(self):
+        # These density limits diverge; do not serialize an infinity or report 0.
+        cases = (
+            ("beta", {"a": 0.5, "b": 2}, 0),
+            ("beta", {"a": 2, "b": 0.5}, 1),
+            ("gamma", {"a": 0.5, "scale": 2}, 0),
+            ("f", {"df": 1, "df2": 5}, 0),
+        )
+        for name, params, x in cases:
+            with self.subTest(name=name, params=params, x=x):
+                with self.assertRaises(core.StatsError):
+                    core.distribution(name, "pdf", x, **params)
+
 
 class CorrelationRegression(unittest.TestCase):
     def test_correlation(self):
@@ -121,6 +155,32 @@ class CorrelationRegression(unittest.TestCase):
             [1, 2, 3], [3, 2, 1], "spearman")["result"], -1.0)
         self.assertAlmostEqual(core.correlation(
             [1, 2, 3], [1, 3, 2], "kendall")["result"], 1 / 3)
+
+    def test_rank_correlation_inference_and_joint_ties(self):
+        spearman = core.correlation([1, 2, 3, 4, 5], [1, 2, 3, 5, 4],
+                                    "spearman")
+        self.assertGreaterEqual(spearman["p_value"], 0)
+        self.assertLessEqual(spearman["p_value"], 1)
+        self.assertEqual(len(spearman["ci"]), 2)
+        self.assertLess(spearman["ci"][0], spearman["result"])
+        self.assertGreater(spearman["ci"][1], spearman["result"])
+        self.assertEqual(spearman["ci_method"],
+                         "Fisher z approximation for rank correlation")
+        perfect = core.correlation([1, 2, 3, 4], [4, 3, 2, 1], "spearman")
+        self.assertEqual(perfect["p_value"], 0.0)
+        self.assertIsNone(perfect["t"])
+        self.assertIsNone(perfect["ci"])
+        json.dumps(perfect, allow_nan=False)
+        kendall = core.correlation([1, 1, 2, 3, 4], [1, 1, 2, 4, 3],
+                                   "kendall")
+        self.assertEqual(kendall["ties_x"], 1)
+        self.assertEqual(kendall["ties_y"], 1)
+        self.assertTrue(math.isfinite(kendall["p_value"]))
+        self.assertAlmostEqual(kendall["p_value"], 0.06851328928038392)
+        self.assertEqual(len(kendall["ci"]), 2)
+        with self.assertRaises(core.StatsError):
+            core.correlation([1, 2, 3, 4], [1, 2, 3, 4], "spearman",
+                             confidence=1)
 
     def test_regression(self):
         r = core.regression(x=[0, 1, 2, 3], y=[1, 3, 5, 7])
@@ -168,6 +228,40 @@ class Hypothesis(unittest.TestCase):
         self.assertEqual(r["U"], 0)
         self.assertEqual(core.hypothesis(
             "sample_size_proportion", mu0=0.05)["result"], 385)
+
+    def test_exact_small_sample_rank_tests(self):
+        mw = core.hypothesis("mann_whitney", x=[1, 2, 3], y=[4, 5, 6])
+        self.assertEqual(mw["method"], "exact permutation")
+        self.assertAlmostEqual(mw["p_value"], 0.1)
+        wx = core.hypothesis("wilcoxon", x=[1, 2, 3], y=[0, 0, 0])
+        self.assertEqual(wx["method"], "exact sign permutation")
+        self.assertAlmostEqual(wx["p_value"], 0.25)
+        self.assertEqual(core.hypothesis(
+            "mann_whitney", x=[1, 2], y=[3, 4], method="asymptotic")
+            ["method"], "normal approximation")
+        large_x, large_y = list(range(20)), list(range(20, 40))
+        self.assertEqual(core.hypothesis("mann_whitney", x=large_x,
+                                          y=large_y)["method"],
+                         "normal approximation")
+        with self.assertRaises(core.StatsError):
+            core.hypothesis("mann_whitney", x=large_x, y=large_y,
+                            method="exact")
+
+    def test_median_and_variance_intervals(self):
+        median = core.hypothesis("median_ci", x=list(range(1, 11)))
+        self.assertEqual(median["ci"], [2.0, 9.0])
+        self.assertAlmostEqual(median["achieved_confidence"], 1002 / 1024)
+        too_small = core.hypothesis("median_ci", x=[1, 2])
+        self.assertFalse(too_small["finite"])
+        self.assertEqual(too_small["ci"], [None, None])
+
+        result = core.hypothesis("variance_ci", x=[1, 2, 3, 4, 5])
+        self.assertAlmostEqual(result["variance"], 2.5)
+        self.assertAlmostEqual(result["variance_ci"][0], 0.897, places=3)
+        self.assertAlmostEqual(result["variance_ci"][1], 20.63, places=1)
+        self.assertEqual(result["sd_ci"], [
+            math.sqrt(result["variance_ci"][0]),
+            math.sqrt(result["variance_ci"][1])])
 
 
 class Timeseries(unittest.TestCase):
