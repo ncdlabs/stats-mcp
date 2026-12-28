@@ -187,6 +187,10 @@ class CorrelationRegression(unittest.TestCase):
                                  p_method="permutation")
         self.assertAlmostEqual(exact["p_value"], 1 / 3)
         self.assertEqual(exact["p_method"], "exact two-sided permutation")
+        self.assertEqual(exact["permutation_resamples"], 6)
+        self.assertIsNone(exact["permutation_seed"])
+        self.assertLessEqual(exact["permutation_work_units"],
+                             exact["permutation_work_limit"])
         values = [1, 3, 2, 4, 6, 5, 7, 9, 8, 10]
         mc1 = core.correlation(list(range(10)), values, "kendall",
                                p_method="permutation", permutations=200,
@@ -196,6 +200,10 @@ class CorrelationRegression(unittest.TestCase):
                                seed=17)
         self.assertEqual(mc1["p_value"], mc2["p_value"])
         self.assertIn("Monte Carlo", mc1["p_method"])
+        self.assertEqual(mc1["permutation_resamples"], 200)
+        self.assertEqual(mc1["permutation_seed"], 17)
+        self.assertLessEqual(mc1["permutation_work_units"],
+                             mc1["permutation_work_limit"])
         x = list(range(12))
         y = [1, 3, 2, 5, 4, 7, 6, 8, 10, 9, 11, 12]
         boot = core.correlation(x, y, "spearman", ci_method="bootstrap",
@@ -218,6 +226,24 @@ class CorrelationRegression(unittest.TestCase):
             core.correlation([1, 2, 3], [1, 3, 2], "spearman",
                              ci_method="bootstrap")
 
+    def test_bca_bootstrap_and_resampling_metadata(self):
+        x = [1, 2, 3, 4, 5, 6, 7, 8]
+        y = [1, 3, 2, 5, 4, 7, 6, 8]
+        first = core.correlation(x, y, "spearman", ci_method="bca",
+                                 bootstrap_samples=500, seed=31)
+        second = core.correlation(x, y, "spearman", ci_method="bca",
+                                  bootstrap_samples=500, seed=31)
+        self.assertEqual(first["ci"], second["ci"])
+        self.assertEqual(first["ci_method"], "paired bca bootstrap")
+        self.assertEqual(first["bootstrap_samples_requested"], 500)
+        self.assertEqual(first["bootstrap_samples"],
+                         500 - first["bootstrap_samples_invalid"])
+        self.assertLessEqual(first["bootstrap_work_units"],
+                             first["bootstrap_work_limit"])
+        self.assertLess(first["ci"][0], first["result"])
+        self.assertGreater(first["ci"][1], first["result"])
+        json.dumps(first, allow_nan=False)
+
     def test_regression(self):
         r = core.regression(x=[0, 1, 2, 3], y=[1, 3, 5, 7])
         self.assertAlmostEqual(r["coefficients"][0], 1)
@@ -229,6 +255,31 @@ class CorrelationRegression(unittest.TestCase):
         self.assertAlmostEqual(r2["coefficients"][2], 5, places=9)
         r3 = core.regression(x=[0, 1, 2, 3, 4], y=[0, 1, 4, 9, 16], degree=2)
         self.assertAlmostEqual(r3["coefficients"][2], 1, places=9)
+        self.assertEqual(len(r["diagnostics"]["leverage"]), 4)
+        self.assertAlmostEqual(sum(r["diagnostics"]["leverage"]), 2)
+        self.assertGreaterEqual(r["condition_number"], 1)
+        self.assertFalse(r["condition_warning"])
+        with self.assertRaises(core.StatsError):
+            core.regression(X=[[], [], []], y=[1, 2, 3])
+
+    def test_regression_reference_values_and_influence(self):
+        # OLS reference calculated from closed-form centered sums: y=[1,2,1,3,4],
+        # x=[0,1,2,3,4] gives slope 0.7 and intercept 0.8.
+        result = core.regression(x=[0, 1, 2, 3, 4], y=[1, 2, 1, 3, 4])
+        self.assertAlmostEqual(result["coefficients"][0], 0.8)
+        self.assertAlmostEqual(result["coefficients"][1], 0.7)
+        diag = result["diagnostics"]
+        self.assertEqual(len(diag["studentized_residuals"]), 5)
+        self.assertEqual(len(diag["cooks_distance"]), 5)
+        self.assertTrue(all(value >= 0 for value in diag["cooks_distance"]))
+        json.dumps(result, allow_nan=False)
+        # Scaling a predictor by a small unit conversion must not trigger the
+        # solver's absolute-pivot singularity threshold.
+        scaled = core.regression(x=[0, 1e-8, 2e-8, 3e-8, 4e-8],
+                                 y=[2, 2 + 3e-8, 2 + 6e-8,
+                                    2 + 9e-8, 2 + 12e-8])
+        self.assertAlmostEqual(scaled["coefficients"][0], 2, places=7)
+        self.assertAlmostEqual(scaled["coefficients"][1], 3, places=6)
 
     def test_hc3_robust_standard_errors(self):
         x, y = [0, 1, 2, 3, 4, 5], [0, 1.1, 1.9, 3.2, 3.8, 8]
@@ -251,6 +302,9 @@ class CorrelationRegression(unittest.TestCase):
                                      [0, 0, 0, 1, 1, 0, 1, 0, 0, 1], predict=2)
         self.assertGreater(r["slope"], 0)
         self.assertGreater(r["prediction_probability"], 0.5)
+        self.assertTrue(r["converged"])
+        self.assertGreater(r["iterations"], 0)
+        self.assertFalse(r["separation_warning"])
         self.assertEqual(r["inference_method"], "Wald normal approximation")
         self.assertAlmostEqual(r["standard_errors"]["slope"],
                                0.4894102191059883)
@@ -262,6 +316,37 @@ class CorrelationRegression(unittest.TestCase):
         with self.assertRaises(core.StatsError):
             core.logistic_regression([-2, -1, 0, 1], [0, 0, 1, 1],
                                      confidence=1)
+
+    def test_logistic_profile_likelihood_and_separation(self):
+        x = [-2, -1, 0, 1, 2, -3, 3, 0.5, 2.5, -0.5]
+        y = [0, 0, 0, 1, 1, 0, 1, 0, 0, 1]
+        result = core.logistic_regression(x, y, ci_method="profile")
+        low, high = result["coefficient_ci"]["slope"]
+        self.assertLess(low, result["slope"])
+        self.assertGreater(high, result["slope"])
+        self.assertEqual(result["inference_method"],
+                         "profile likelihood coefficient intervals")
+        self.assertLess(result["coefficient_ci"]["intercept"][0],
+                        result["intercept"])
+        self.assertGreater(result["coefficient_ci"]["intercept"][1],
+                           result["intercept"])
+        self.assertAlmostEqual(result["odds_ratio_ci"][0], math.exp(low))
+        # Profile endpoints are the values whose likelihood-ratio statistic
+        # equals the chi-square(1) confidence cutoff.
+        cutoff = core.distribution("chi_square", "quantile", p=0.95,
+                                   df=1)["result"]
+        ll = core._logistic_loglik(x, y, result["intercept"], result["slope"])
+        for parameter, bounds in result["coefficient_ci"].items():
+            for endpoint in bounds:
+                nuisance = core._profile_other(x, y, endpoint, parameter)
+                a, b = ((endpoint, nuisance) if parameter == "intercept"
+                        else (nuisance, endpoint))
+                lr = 2 * (ll - core._logistic_loglik(x, y, a, b))
+                self.assertAlmostEqual(lr, cutoff, places=6)
+        json.dumps(result, allow_nan=False)
+        with self.assertRaises(core.StatsError):
+            core.logistic_regression([-3, -2, -1, 1, 2, 3],
+                                     [0, 0, 0, 1, 1, 1], ci_method="profile")
 
 
 class Hypothesis(unittest.TestCase):

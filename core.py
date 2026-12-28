@@ -729,6 +729,12 @@ def _rank_correlation(method, x, y):
     raise StatsError("rank inference requires spearman|kendall")
 
 
+def _rank_correlation_from_ranks(method, ranked_x, ranked_y):
+    if method == "spearman":
+        return _pearson(ranked_x, ranked_y)[0]
+    return _kendall_tau_b(ranked_x, ranked_y)[0]
+
+
 def _inference_seed(seed):
     value = num(seed, "seed")
     if value != int(value) or not 0 <= value <= 2 ** 32 - 1:
@@ -749,19 +755,32 @@ def _permutation_correlation(method, x, y, observed, permutations, seed):
     if work > 5_000_000:
         raise StatsError("permutation work limit exceeded; reduce permutations")
     extreme = 0
+    if method == "spearman":
+        ranked_x, ranked_y = _ranks(x), _ranks(y)
+        candidate = list(ranked_y)
+        def statistic(values):
+            return _rank_correlation_from_ranks(method, ranked_x, values)
+    else:
+        candidate = list(y)
+        def statistic(values):
+            return _rank_correlation(method, x, values)
     if exact:
-        candidates = itertools.permutations(y)
+        candidates = itertools.permutations(candidate)
         for candidate in candidates:
-            value = _rank_correlation(method, x, candidate)
+            value = statistic(candidate)
             extreme += abs(value) >= abs(observed) - 1e-12
-        return extreme / total, "exact two-sided permutation"
+        return (extreme / total, "exact two-sided permutation",
+                {"resamples": total, "seed": None,
+                 "work_units": work, "work_limit": 5_000_000})
     rng = random.Random(seed)
-    candidate = list(y)
     for _ in range(count):
         rng.shuffle(candidate)
-        value = _rank_correlation(method, x, candidate)
+        value = statistic(candidate)
         extreme += abs(value) >= abs(observed) - 1e-12
-    return (extreme + 1) / (count + 1), "Monte Carlo two-sided permutation (plus-one correction)"
+    return ((extreme + 1) / (count + 1),
+            "Monte Carlo two-sided permutation (plus-one correction)",
+            {"resamples": count, "seed": seed,
+             "work_units": work, "work_limit": 5_000_000})
 
 
 def _percentile(sorted_values, probability):
@@ -772,30 +791,66 @@ def _percentile(sorted_values, probability):
     return sorted_values[lower] * (1 - fraction) + sorted_values[upper] * fraction
 
 
-def _bootstrap_rank_ci(method, x, y, confidence, samples, seed):
+def _bootstrap_rank_ci(method, x, y, confidence, samples, seed, ci_method):
     count = num(samples, "bootstrap_samples")
     if count != int(count) or not 100 <= count <= 20_000:
         raise StatsError("bootstrap_samples must be an integer in [100,20000]")
     count = int(count)
     seed = _inference_seed(seed)
     n = len(x)
-    work = (n * (n - 1) // 2 if method == "kendall" else n) * count
+    per_sample_work = n * (n - 1) // 2 if method == "kendall" else n
+    jackknife_work = ((n * (n - 1) // 2 if method == "kendall" else n) * n
+                      if ci_method == "bca" else 0)
+    work = per_sample_work * count + jackknife_work
     if work > 5_000_000:
         raise StatsError("bootstrap work limit exceeded; reduce bootstrap_samples")
     rng = random.Random(seed)
     values = []
-    for _ in range(count):
-        indices = [rng.randrange(n) for _ in range(n)]
-        try:
-            values.append(_rank_correlation(
-                method, [x[i] for i in indices], [y[i] for i in indices]))
-        except StatsError:  # a resample can have a constant rank vector
-            continue
+    # Process bounded batches so callers can raise the work cap without
+    # retaining generated samples or index matrices in memory.
+    for batch_start in range(0, count, 256):
+        for _ in range(min(256, count - batch_start)):
+            indices = [rng.randrange(n) for _ in range(n)]
+            try:
+                values.append(_rank_correlation(
+                    method, [x[i] for i in indices], [y[i] for i in indices]))
+            except StatsError:  # a resample can have a constant rank vector
+                continue
     if len(values) < max(100, int(count * 0.8)):
         raise StatsError("too few valid bootstrap correlation resamples")
     values.sort()
     tail = (1 - confidence) / 2
-    return [_percentile(values, tail), _percentile(values, 1 - tail)], len(values)
+    if ci_method == "percentile":
+        bounds = [_percentile(values, tail), _percentile(values, 1 - tail)]
+    else:
+        # Efron BCa: bias correction from the bootstrap distribution and
+        # acceleration from leave-one-out jackknife estimates.
+        observed = _rank_correlation(method, x, y)
+        less = sum(value < observed for value in values)
+        equal = sum(value == observed for value in values)
+        prop = (less + 0.5 * equal) / len(values)
+        prop = min(1 - 0.5 / len(values), max(0.5 / len(values), prop))
+        z0 = _ND.inv_cdf(prop)
+        jackknife = []
+        for omitted in range(n):
+            jx = x[:omitted] + x[omitted + 1:]
+            jy = y[:omitted] + y[omitted + 1:]
+            try:
+                jackknife.append(_rank_correlation(method, jx, jy))
+            except StatsError as exc:
+                raise StatsError("BCa interval undefined for degenerate jackknife sample") from exc
+        mean_jack = statistics.fmean(jackknife)
+        diffs = [mean_jack - value for value in jackknife]
+        denom = 6 * sum(value * value for value in diffs) ** 1.5
+        acceleration = sum(value ** 3 for value in diffs) / denom if denom else 0.0
+        bounds = []
+        for probability in (tail, 1 - tail):
+            z_alpha = _ND.inv_cdf(probability)
+            denom = 1 - acceleration * (z0 + z_alpha)
+            adjusted_z = z0 + (z0 + z_alpha) / denom if denom else math.copysign(1e6, z0 + z_alpha)
+            adjusted_probability = _ND.cdf(adjusted_z)
+            bounds.append(_percentile(values, adjusted_probability))
+    return bounds, len(values)
 
 
 def _adjust_pvalues(values, method):
@@ -828,8 +883,8 @@ def correlation(x, y, method="pearson", digits=None, rounding="half_even",
                 bootstrap_samples=1000, permutations=999, seed=0):
     """Pearson, Spearman or Kendall correlation.
 
-    Rank methods accept asymptotic or permutation p-values and Fisher-z or
-    paired percentile-bootstrap intervals. Permutations are exact through
+    Rank methods accept asymptotic or permutation p-values and Fisher-z,
+    paired percentile-bootstrap or BCa-bootstrap intervals. Permutations are exact through
     eight pairs, then seeded Monte Carlo; work limits are enforced.
     """
     x, y = pair(x, y)
@@ -840,9 +895,9 @@ def correlation(x, y, method="pearson", digits=None, rounding="half_even",
     if method in ("spearman", "kendall"):
         if p_method not in ("asymptotic", "permutation"):
             raise StatsError("p_method must be asymptotic|permutation")
-        if ci_method not in ("fisher", "bootstrap"):
-            raise StatsError("ci_method must be fisher|bootstrap")
-        if ci_method == "bootstrap" and n <= 3:
+        if ci_method not in ("fisher", "bootstrap", "percentile", "bca"):
+            raise StatsError("ci_method must be fisher|percentile|bca")
+        if ci_method in ("bootstrap", "percentile", "bca") and n <= 3:
             raise StatsError("bootstrap correlation CI needs at least 4 pairs")
     if method == "pearson":
         r, sxy, _, _ = _pearson(x, y)
@@ -853,9 +908,13 @@ def correlation(x, y, method="pearson", digits=None, rounding="half_even",
         extra = {}
         if n > 2:
             if p_method == "permutation":
-                p, p_note = _permutation_correlation(
+                p, p_note, p_meta = _permutation_correlation(
                     method, x, y, r, permutations, seed)
-                extra.update({"p_value": p, "p_method": p_note})
+                extra.update({"p_value": p, "p_method": p_note,
+                              "permutation_resamples": p_meta["resamples"],
+                              "permutation_seed": p_meta["seed"],
+                              "permutation_work_units": p_meta["work_units"],
+                              "permutation_work_limit": p_meta["work_limit"]})
             else:
                 t = (None if abs(r) == 1 else
                      r * math.sqrt((n - 2) / (1 - r * r)))
@@ -867,9 +926,13 @@ def correlation(x, y, method="pearson", digits=None, rounding="half_even",
         r, extra = _kendall_tau_b(x, y)
         if n > 2:
             if p_method == "permutation":
-                p, p_note = _permutation_correlation(
+                p, p_note, p_meta = _permutation_correlation(
                     method, x, y, r, permutations, seed)
-                extra.update({"p_value": p, "p_method": p_note})
+                extra.update({"p_value": p, "p_method": p_note,
+                              "permutation_resamples": p_meta["resamples"],
+                              "permutation_seed": p_meta["seed"],
+                              "permutation_work_units": p_meta["work_units"],
+                              "permutation_work_limit": p_meta["work_limit"]})
             else:
                 variance = extra["s_variance"]
                 p = (2 * (1 - _ND.cdf(abs(extra["s_statistic"]
@@ -887,12 +950,23 @@ def correlation(x, y, method="pearson", digits=None, rounding="half_even",
         out["p_value"] = 2 * (1 - distribution("t", "cdf", abs(t), df=n - 2)["result"])
     if method in ("spearman", "kendall") and n > 3:
         out["confidence"] = conf
-        if ci_method == "bootstrap":
+        if ci_method in ("bootstrap", "percentile", "bca"):
+            selected_ci_method = "percentile" if ci_method == "bootstrap" else ci_method
             ci, used = _bootstrap_rank_ci(
-                method, x, y, conf, bootstrap_samples, seed)
+                method, x, y, conf, bootstrap_samples, seed,
+                selected_ci_method)
             out["ci"] = ci
-            out["ci_method"] = "paired percentile bootstrap"
+            out["ci_method"] = f"paired {selected_ci_method} bootstrap"
             out["bootstrap_samples"] = used
+            out["bootstrap_samples_requested"] = bootstrap_samples
+            out["bootstrap_samples_invalid"] = bootstrap_samples - used
+            per_sample_work = (n * (n - 1) // 2
+                               if method == "kendall" else n)
+            jackknife_work = (per_sample_work * n
+                              if selected_ci_method == "bca" else 0)
+            out["bootstrap_work_units"] = (
+                per_sample_work * bootstrap_samples + jackknife_work)
+            out["bootstrap_work_limit"] = 5_000_000
         elif abs(r) == 1:
             out["ci"] = None
             out["ci_method"] = "Fisher z approximation undefined at |r|=1"
@@ -931,6 +1005,23 @@ def _invert_float(A):
     return [[cols[j][i] for j in range(n)] for i in range(n)]
 
 
+def _design_condition_number(xtx):
+    """Infinity-norm condition estimate after unit-scaling design columns."""
+    norms = [math.sqrt(max(0.0, xtx[i][i])) for i in range(len(xtx))]
+    if any(value == 0 for value in norms):
+        return None
+    scaled = [[xtx[i][j] / (norms[i] * norms[j])
+               for j in range(len(xtx))] for i in range(len(xtx))]
+    try:
+        inverse = _invert_float(scaled)
+    except StatsError:
+        return None
+    norm = max(sum(abs(value) for value in row) for row in scaled)
+    inverse_norm = max(sum(abs(value) for value in row) for row in inverse)
+    result = math.sqrt(norm * inverse_norm)
+    return result if math.isfinite(result) else None
+
+
 def regression(x=None, y=None, X=None, degree=1, predict=None,
                digits=None, rounding="half_even", robust=False):
     """OLS: simple, polynomial or multiple; optional HC3 robust inference."""
@@ -939,6 +1030,8 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
         if not isinstance(X, list) or len(X) != len(y):
             raise StatsError("X must have one row per y")
         rows = [nums(r, "X row") for r in X]
+        if not rows or not rows[0]:
+            raise StatsError("X must contain at least one predictor")
         k = len(rows[0])
         if any(len(r) != k for r in rows):
             raise StatsError("X rows must have equal length")
@@ -950,25 +1043,46 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
         degree = _int(num(degree, "degree"), "degree")
         if not 1 <= degree <= 10:
             raise StatsError("degree 1..10")
-        design = [[v ** d for d in range(degree + 1)] for v in x]
+        try:
+            design = [[v ** d for d in range(degree + 1)] for v in x]
+        except OverflowError as exc:
+            raise StatsError("polynomial design overflow; rescale x or lower degree") from exc
+    if any(not math.isfinite(value) for row in design for value in row):
+        raise StatsError("design matrix contains non-finite values; rescale predictors")
     n, k = len(y), len(design[0])
     if n <= k:
         raise StatsError("need more observations than parameters")
     if not isinstance(robust, bool):
         raise StatsError("robust must be a boolean")
-    XtX = [[sum(design[r][i] * design[r][j] for r in range(n))
+    column_scales = [max(abs(design[r][j]) for r in range(n)) for j in range(k)]
+    if any(scale == 0 for scale in column_scales):
+        raise StatsError("design matrix has a constant-zero column")
+    fit_design = [[design[r][j] / column_scales[j] for j in range(k)]
+                  for r in range(n)]
+    XtX = [[sum(fit_design[r][i] * fit_design[r][j] for r in range(n))
             for j in range(k)] for i in range(k)]
-    Xty = [sum(design[r][i] * y[r] for r in range(n)) for i in range(k)]
-    beta = _solve_float(XtX, Xty)
-    fitted = [sum(beta[j] * design[r][j] for j in range(k)) for r in range(n)]
+    Xty = [sum(fit_design[r][i] * y[r] for r in range(n)) for i in range(k)]
+    if any(not math.isfinite(value) for row in XtX for value in row) or any(
+            not math.isfinite(value) for value in Xty):
+        raise StatsError("regression design overflow; rescale inputs")
+    scaled_beta = _solve_float(XtX, Xty)
+    beta = [scaled_beta[j] / column_scales[j] for j in range(k)]
+    fitted = [sum(scaled_beta[j] * fit_design[r][j] for j in range(k))
+              for r in range(n)]
     resid = [y[r] - fitted[r] for r in range(n)]
+    if any(not math.isfinite(value) for value in beta + fitted + resid):
+        raise StatsError("regression result overflow; rescale inputs")
     sse = sum(r * r for r in resid)
     sst = sum((v - statistics.fmean(y)) ** 2 for v in y)
+    if not math.isfinite(sse) or not math.isfinite(sst):
+        raise StatsError("regression sum-of-squares overflow; rescale inputs")
     r2 = 1 - sse / sst if sst else 0.0
     dof = n - k
     s2 = sse / dof
     inv = _invert_float(XtX)
-    se = [math.sqrt(max(s2 * inv[i][i], 0)) for i in range(k)]
+    condition_number = _design_condition_number(XtX)
+    se = [math.sqrt(max(s2 * inv[i][i], 0)) / column_scales[i]
+          for i in range(k)]
     tvals = [beta[i] / se[i] if se[i] else None for i in range(k)]
     pvals = [2 * (1 - distribution("t", "cdf", abs(t), df=dof)["result"])
              if t is not None else None for t in tvals]
@@ -977,14 +1091,31 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
            "adj_r_squared": 1 - (1 - r2) * (n - 1) / dof,
            "residual_std_error": math.sqrt(s2), "n": n, "df": dof,
            "fitted": fitted, "residuals": resid}
+    leverage = [sum(fit_design[r][i] * inv[i][j] * fit_design[r][j]
+                    for i in range(k) for j in range(k)) for r in range(n)]
+    studentized = []
+    cooks = []
+    for error, hat in zip(resid, leverage):
+        remaining = max(0.0, 1 - hat)
+        studentized.append(error / math.sqrt(s2 * remaining)
+                           if s2 > 0 and remaining > 1e-12 else None)
+        cooks.append(error * error * hat / (k * s2 * remaining ** 2)
+                     if s2 > 0 and remaining > 1e-12 else
+                     (0.0 if error == 0 else None))
+    out.update({"condition_number": condition_number,
+                "condition_warning": (condition_number is None
+                                      or condition_number > 1e8),
+                "diagnostics": {"leverage": leverage,
+                                "studentized_residuals": studentized,
+                                "cooks_distance": cooks}})
     if robust:
         meat = [[0.0] * k for _ in range(k)]
-        for row, error in zip(design, resid):
-            leverage = sum(row[i] * inv[i][j] * row[j]
-                           for i in range(k) for j in range(k))
-            if 1 - leverage <= 1e-10:
+        for row, error in zip(fit_design, resid):
+            row_leverage = sum(row[i] * inv[i][j] * row[j]
+                              for i in range(k) for j in range(k))
+            if 1 - row_leverage <= 1e-10:
                 raise StatsError("HC3 covariance undefined at leverage 1")
-            weight = (error / (1 - leverage)) ** 2
+            weight = (error / (1 - row_leverage)) ** 2
             for i in range(k):
                 for j in range(k):
                     meat[i][j] += weight * row[i] * row[j]
@@ -992,7 +1123,8 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
                  for j in range(k)] for i in range(k)]
         cov = [[sum(temp[i][m] * inv[m][j] for m in range(k))
                 for j in range(k)] for i in range(k)]
-        robust_se = [math.sqrt(max(0.0, cov[i][i])) for i in range(k)]
+        robust_se = [math.sqrt(max(0.0, cov[i][i])) / column_scales[i]
+                     for i in range(k)]
         robust_t = [beta[i] / robust_se[i] if robust_se[i] else None
                     for i in range(k)]
         robust_p = [_t_p(value, dof, "two-sided")
@@ -1003,13 +1135,14 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
                     "robust_method": "HC3 sandwich covariance; t reference with residual df"})
     if predict is not None:
         if X is not None:
-            prow = [1.0] + nums(predict, "predict")
+            raw_prow = [1.0] + nums(predict, "predict")
         else:
             pv = num(predict, "predict")
-            prow = [pv ** d for d in range(k)]
-        if len(prow) != k:
+            raw_prow = [pv ** d for d in range(k)]
+        if len(raw_prow) != k:
             raise StatsError("predict has wrong dimension")
-        yhat = sum(beta[j] * prow[j] for j in range(k))
+        prow = [raw_prow[j] / column_scales[j] for j in range(k)]
+        yhat = sum(scaled_beta[j] * prow[j] for j in range(k))
         lev = sum(prow[i] * inv[i][j] * prow[j]
                   for i in range(k) for j in range(k))
         tcrit = distribution("t", "quantile", p=0.975, df=dof)["result"]
@@ -1024,20 +1157,105 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
     return out
 
 
+def _sigmoid(value):
+    if value >= 0:
+        e = math.exp(-value) if value < 746 else 0.0
+        return 1 / (1 + e)
+    e = math.exp(value) if value > -746 else 0.0
+    return e / (1 + e)
+
+
+def _logistic_loglik(x, y, intercept, slope):
+    return -sum(max(eta, 0.0) - yi * eta + math.log1p(math.exp(-abs(eta)))
+                for xi, yi in zip(x, y)
+                for eta in (intercept + slope * xi,))
+
+
+def _profile_other(x, y, fixed_value, fixed_parameter):
+    free = 0.0
+    for _ in range(40):
+        score = information = 0.0
+        for xi, yi in zip(x, y):
+            eta = (fixed_value + free * xi if fixed_parameter == "intercept"
+                   else free + fixed_value * xi)
+            p = _sigmoid(eta)
+            derivative = xi if fixed_parameter == "intercept" else 1.0
+            score += (yi - p) * derivative
+            information += p * (1 - p) * derivative * derivative
+        if abs(score) < 1e-10:
+            return free
+        if information < 1e-14:
+            raise StatsError("profile likelihood is separated at this coefficient")
+        free += max(-20.0, min(20.0, score / information))
+    raise StatsError("profile nuisance coefficient did not converge")
+
+
+def _profile_coefficient_interval(x, y, estimate, loglik_hat, confidence,
+                                  parameter):
+    cutoff = distribution("chi_square", "quantile", p=confidence, df=1)["result"]
+
+    def lr(value):
+        nuisance = _profile_other(x, y, value, parameter)
+        intercept, slope = ((value, nuisance) if parameter == "intercept"
+                            else (nuisance, value))
+        return 2 * (loglik_hat - _logistic_loglik(x, y, intercept, slope))
+
+    def endpoint(direction):
+        step = 0.25
+        inside, outside = estimate, estimate + direction * step
+        for _ in range(48):
+            try:
+                reached = lr(outside) >= cutoff
+            except StatsError:
+                reached = True
+            if reached:
+                break
+            step *= 2
+            outside = estimate + direction * step
+        else:
+            return None
+        lo, hi = sorted((inside, outside))
+        for _ in range(52):
+            mid = (lo + hi) / 2
+            try:
+                reached = lr(mid) >= cutoff
+            except StatsError:
+                reached = True
+            if (direction < 0 and reached) or (direction > 0 and not reached):
+                lo = mid
+            else:
+                hi = mid
+        return (lo + hi) / 2
+
+    return [endpoint(-1), endpoint(1)]
+
+
 def logistic_regression(x, y, predict=None, digits=None, rounding="half_even",
-                        confidence=0.95):
-    """Fit one-feature logistic regression and return Wald coefficient CIs."""
+                        confidence=0.95, ci_method="wald"):
+    """Fit one-feature logistic regression with Wald or profile coefficient CIs."""
     x, y = pair(x, y, 4)
     confidence = num(confidence, "confidence")
     if not 0 < confidence < 1:
         raise StatsError("confidence in (0,1)")
     if set(y) - {0.0, 1.0}:
         raise StatsError("y must be 0/1")
+    if len(set(y)) != 2:
+        raise StatsError("logistic regression requires both outcome classes")
+    if ci_method not in ("wald", "profile"):
+        raise StatsError("ci_method must be wald|profile")
+    mean_x = statistics.fmean(x)
+    scale_x = math.sqrt(statistics.fmean((v - mean_x) ** 2 for v in x))
+    if not math.isfinite(scale_x) or scale_x == 0:
+        raise StatsError("logistic predictor must vary within finite numeric range")
+    sx = [(v - mean_x) / scale_x for v in x]
     b0 = b1 = 0.0
-    for _ in range(100):
+    converged = False
+    iterations = 0
+    for iteration in range(100):
+        iterations = iteration + 1
         g0 = g1 = h00 = h01 = h11 = 0.0
-        for xi, yi in zip(x, y):
-            p = 1 / (1 + math.exp(-(b0 + b1 * xi))) if abs(b0 + b1 * xi) < 500 else float(b0 + b1 * xi > 0)
+        for xi, yi in zip(sx, y):
+            p = _sigmoid(b0 + b1 * xi)
             g0 += yi - p
             g1 += (yi - p) * xi
             w = p * (1 - p)
@@ -1045,49 +1263,77 @@ def logistic_regression(x, y, predict=None, digits=None, rounding="half_even",
             h01 += w * xi
             h11 += w * xi * xi
         det = h00 * h11 - h01 * h01
-        if abs(det) < 1e-14:
-            raise StatsError("logistic regression singular (separation?)")
-        d0 = (h11 * g0 - h01 * g1) / det
-        d1 = (h00 * g1 - h01 * g0) / det
-        b0, b1 = b0 + d0, b1 + d1
-        if abs(d0) + abs(d1) < 1e-12:
+        if det <= 1e-14:
+            raise StatsError("logistic regression singular; possible separation")
+        d0, d1 = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+        old_ll = _logistic_loglik(sx, y, b0, b1)
+        step = 1.0
+        while step >= 2 ** -20:
+            nb0, nb1 = b0 + step * d0, b1 + step * d1
+            if _logistic_loglik(sx, y, nb0, nb1) >= old_ll:
+                b0, b1 = nb0, nb1
+                break
+            step /= 2
+        if step < 2 ** -20:
+            if abs(d0) + abs(d1) < 1e-8:
+                converged = True
+                break
+            raise StatsError("logistic fit failed to converge; possible separation")
+        if abs(step * d0) + abs(step * d1) < 1e-10:
+            converged = True
             break
+    if not converged:
+        raise StatsError("logistic fit did not converge; possible separation")
     h00 = h01 = h11 = 0.0
-    for xi in x:
-        eta = b0 + b1 * xi
-        p = (1 / (1 + math.exp(-eta)) if abs(eta) < 500
-             else float(eta > 0))
+    min_weight = 1.0
+    for xi in sx:
+        p = _sigmoid(b0 + b1 * xi)
         weight = p * (1 - p)
+        min_weight = min(min_weight, weight)
         h00 += weight
         h01 += weight * xi
         h11 += weight * xi * xi
     det = h00 * h11 - h01 * h01
     if det <= 1e-14:
-        raise StatsError("logistic covariance singular (separation?)")
-    se0, se1 = math.sqrt(h11 / det), math.sqrt(h00 / det)
-    z0, z1 = b0 / se0, b1 / se1
+        raise StatsError("logistic covariance singular; possible separation")
+    slope, intercept = b1 / scale_x, b0 - b1 * mean_x / scale_x
+    se_slope = math.sqrt(h00 / det) / scale_x
+    se_intercept = math.sqrt(max(0.0, (h11 + 2 * mean_x * h01 / scale_x
+                                       + mean_x ** 2 * h00 / scale_x ** 2) / det))
+    z0, z1 = intercept / se_intercept, slope / se_slope
     p0, p1 = 2 * (1 - _ND.cdf(abs(z0))), 2 * (1 - _ND.cdf(abs(z1)))
     zcrit = _ND.inv_cdf(1 - (1 - confidence) / 2)
-    ci0 = [b0 - zcrit * se0, b0 + zcrit * se0]
-    ci1 = [b1 - zcrit * se1, b1 + zcrit * se1]
+    ci0 = [intercept - zcrit * se_intercept,
+           intercept + zcrit * se_intercept]
+    ci1 = [slope - zcrit * se_slope, slope + zcrit * se_slope]
+    loglik = _logistic_loglik(x, y, intercept, slope)
+    if ci_method == "profile":
+        ci0 = _profile_coefficient_interval(x, y, intercept, loglik,
+                                            confidence, "intercept")
+        ci1 = _profile_coefficient_interval(x, y, slope, loglik,
+                                            confidence, "slope")
     try:
-        odds_ratio = math.exp(b1)
-        odds_ratio_ci = [math.exp(ci1[0]), math.exp(ci1[1])]
+        odds_ratio = math.exp(slope)
+        odds_ratio_ci = [None if bound is None else math.exp(bound) for bound in ci1]
     except OverflowError:
         raise StatsError("logistic odds ratio overflow") from None
-    out = {"intercept": b0, "slope": b1,
+    out = {"intercept": intercept, "slope": slope,
            "odds_ratio_per_unit": odds_ratio,
-           "standard_errors": {"intercept": se0, "slope": se1},
+           "standard_errors": {"intercept": se_intercept, "slope": se_slope},
            "z_values": {"intercept": z0, "slope": z1},
            "p_values": {"intercept": p0, "slope": p1},
            "coefficient_ci": {"intercept": ci0, "slope": ci1},
            "odds_ratio_ci": odds_ratio_ci,
-           "confidence": confidence, "inference_method": "Wald normal approximation"}
+           "confidence": confidence,
+           "inference_method": ("profile likelihood coefficient intervals"
+                                if ci_method == "profile" else "Wald normal approximation"),
+           "converged": converged, "iterations": iterations,
+           "separation_warning": abs(b1) > 15 or min_weight < 1e-8}
     if predict is not None:
         pv = num(predict, "predict")
-        out["prediction_probability"] = 1 / (1 + math.exp(-(b0 + b1 * pv)))
-    out["formatted"] = (f"logit = {fmt(b0, digits, rounding)} + "
-                        f"{fmt(b1, digits, rounding)}x")
+        out["prediction_probability"] = _sigmoid(intercept + slope * pv)
+    out["formatted"] = (f"logit = {fmt(intercept, digits, rounding)} + "
+                        f"{fmt(slope, digits, rounding)}x")
     return out
 
 
