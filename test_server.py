@@ -112,6 +112,15 @@ class WorkerTests(unittest.TestCase):
 
 
 class RpcTests(unittest.TestCase):
+    def test_new_statistical_tools_are_registered_with_schemas(self):
+        self.assertIn("power_analysis", server.TOOLS)
+        self.assertIn("survival", server.TOOLS)
+        self.assertIn("multiple_testing", server.TOOLS)
+        self.assertIn("p_values", server.SCHEMAS["multiple_testing"]["required"])
+        self.assertIn("target_power", server.SCHEMAS["power_analysis"]["properties"])
+        self.assertIn("times", server.SCHEMAS["survival"]["required"])
+        self.assertIn("events", server.SCHEMAS["survival"]["required"])
+
     def test_invalid_rpc_is_400_not_500(self):
         for body in ([], {"method": 3}, {"method": "tools/call",
                                           "params": []},

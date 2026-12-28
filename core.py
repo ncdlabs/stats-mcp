@@ -6,6 +6,7 @@ a `formatted` string agents copy verbatim. Rounding happens once, at
 formatting, only when the caller asks.
 """
 import ast
+import itertools
 import math
 import statistics
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP
@@ -497,6 +498,47 @@ def _bisect_quantile(cdf, p, lo, hi):
 _ND = statistics.NormalDist()
 
 
+def _beta_pdf(x, a, b):
+    if x < 0 or x > 1:
+        return 0.0
+    if x == 0:
+        if a < 1:
+            raise StatsError("beta pdf is infinite at x=0 for a < 1")
+        return b if a == 1 else 0.0
+    if x == 1:
+        if b < 1:
+            raise StatsError("beta pdf is infinite at x=1 for b < 1")
+        return a if b == 1 else 0.0
+    return math.exp((a - 1) * math.log(x) + (b - 1) * math.log1p(-x)
+                    - (math.lgamma(a) + math.lgamma(b)
+                       - math.lgamma(a + b)))
+
+
+def _gamma_pdf(x, shape, scale):
+    if x < 0:
+        return 0.0
+    if x == 0:
+        if shape < 1:
+            raise StatsError("gamma pdf is infinite at x=0 for a < 1")
+        return 1 / scale if shape == 1 else 0.0
+    return (x ** (shape - 1) * math.exp(-x / scale)
+            / (math.gamma(shape) * scale ** shape))
+
+
+def _f_pdf(x, df1, df2):
+    if x < 0:
+        return 0.0
+    if x == 0:
+        if df1 < 2:
+            raise StatsError("F pdf is infinite at x=0 for df < 2")
+        return 1.0 if df1 == 2 else 0.0
+    return math.exp(math.lgamma((df1 + df2) / 2)
+                    - math.lgamma(df1 / 2) - math.lgamma(df2 / 2)
+                    + df1 / 2 * math.log(df1 / df2)
+                    + (df1 / 2 - 1) * math.log(x)
+                    - (df1 + df2) / 2 * math.log1p(df1 * x / df2))
+
+
 def distribution(name, fn="cdf", x=None, p=None, mu=0.0, sigma=1.0, n=None,
                  prob=None, lam=None, a=None, b=None, df=None, df2=None,
                  scale=1.0, digits=None, rounding="half_even"):
@@ -552,10 +594,7 @@ def distribution(name, fn="cdf", x=None, p=None, mu=0.0, sigma=1.0, n=None,
         a, b = num(a, "a"), num(b, "b")
         if a <= 0 or b <= 0:
             raise StatsError("a,b > 0")
-        pdf = lambda v: (math.exp((a - 1) * math.log(v) + (b - 1) * math.log1p(-v)
-                                  - (math.lgamma(a) + math.lgamma(b)
-                                     - math.lgamma(a + b)))
-                         if 0 < v < 1 else 0.0)  # noqa: E731
+        pdf = lambda v: _beta_pdf(v, a, b)  # noqa: E731
         cdf = lambda v: betainc(a, b, v)  # noqa: E731
         mean, var = a / (a + b), a * b / ((a + b) ** 2 * (a + b + 1))
         quantile = lambda p: _bisect_quantile(cdf, p, 0, 1)  # noqa: E731
@@ -563,8 +602,7 @@ def distribution(name, fn="cdf", x=None, p=None, mu=0.0, sigma=1.0, n=None,
         a, scale = num(a, "a"), num(scale, "scale")
         if a <= 0 or scale <= 0:
             raise StatsError("a,scale > 0")
-        pdf = lambda v: (v ** (a - 1) * math.exp(-v / scale)
-                         / (math.gamma(a) * scale ** a) if v > 0 else 0.0)  # noqa: E731
+        pdf = lambda v: _gamma_pdf(v, a, scale)  # noqa: E731
         cdf = lambda v: gammainc(a, v / scale) if v > 0 else 0.0  # noqa: E731
         mean, var = a * scale, a * scale ** 2
         quantile = lambda p: _bisect_quantile(cdf, p, 0, max(100, mean + 50 * math.sqrt(var)))  # noqa: E731
@@ -590,15 +628,11 @@ def distribution(name, fn="cdf", x=None, p=None, mu=0.0, sigma=1.0, n=None,
         df, df2 = num(df, "df"), num(df2, "df2")
         if df <= 0 or df2 <= 0:
             raise StatsError("df,df2 > 0")
-        pdf = lambda v: (math.exp(math.lgamma((df + df2) / 2) - math.lgamma(df / 2)
-                                  - math.lgamma(df2 / 2)
-                                  + df / 2 * math.log(df / df2)
-                                  + (df / 2 - 1) * math.log(v)
-                                  - (df + df2) / 2 * math.log1p(df * v / df2))
-                         if v > 0 else 0.0)  # noqa: E731
+        pdf = lambda v: _f_pdf(v, df, df2)  # noqa: E731
         cdf = lambda v: betainc(df / 2, df2 / 2, df * v / (df * v + df2)) if v > 0 else 0.0  # noqa: E731
         mean = df2 / (df2 - 2) if df2 > 2 else None
-        var = None
+        var = (2 * df2 ** 2 * (df + df2 - 2)
+               / (df * (df2 - 2) ** 2 * (df2 - 4))) if df2 > 4 else None
         quantile = lambda p: _bisect_quantile(cdf, p, 0, 1e7)  # noqa: E731
     else:
         raise StatsError(f"unknown distribution: {name}")
@@ -644,36 +678,70 @@ def _pearson(x, y):
     return sxy / math.sqrt(sxx * syy), sxy, sxx, syy
 
 
-def correlation(x, y, method="pearson", digits=None, rounding="half_even"):
+def correlation(x, y, method="pearson", digits=None, rounding="half_even",
+                confidence=0.95):
     x, y = pair(x, y)
     n = len(x)
+    conf = num(confidence, "confidence")
+    if not 0 < conf < 1:
+        raise StatsError("confidence in (0,1)")
     if method == "pearson":
         r, sxy, _, _ = _pearson(x, y)
         extra = {"covariance_sample": sxy / (n - 1) if n > 1 else None,
                  "covariance_population": sxy / n}
     elif method == "spearman":
         r, _, _, _ = _pearson(_ranks(x), _ranks(y))
-        extra = {}
+        extra = {"p_method": "two-sided t approximation on ranked data"}
+        if n > 2:
+            if abs(r) == 1:
+                p = 0.0
+                t = None
+            else:
+                t = r * math.sqrt((n - 2) / (1 - r * r))
+                p = 2 * (1 - distribution("t", "cdf", abs(t), df=n - 2)["result"])
+            extra.update({"t": t, "p_value": p})
     elif method == "kendall":
         conc = disc = ties_x = ties_y = 0
+        tie_sizes_x, tie_sizes_y = {}, {}
         for i in range(n):
             for j in range(i + 1, n):
                 dx, dy = x[i] - x[j], y[i] - y[j]
-                if dx == 0 and dy == 0:
-                    continue
                 if dx == 0:
                     ties_x += 1
-                elif dy == 0:
+                if dy == 0:
                     ties_y += 1
-                elif (dx > 0) == (dy > 0):
+                if dx == 0 and dy == 0:
+                    continue
+                if dx != 0 and dy != 0 and (dx > 0) == (dy > 0):
                     conc += 1
-                else:
+                elif dx != 0 and dy != 0:
                     disc += 1
-        denom = math.sqrt((conc + disc + ties_x) * (conc + disc + ties_y))
+        for values, sizes in ((x, tie_sizes_x), (y, tie_sizes_y)):
+            for value in values:
+                sizes[value] = sizes.get(value, 0) + 1
+        denom = math.sqrt(((n * (n - 1) / 2 - ties_x)
+                           * (n * (n - 1) / 2 - ties_y)))
         if denom == 0:
             raise StatsError("kendall undefined")
         r = (conc - disc) / denom
-        extra = {"concordant": conc, "discordant": disc}
+        def tie_sums(sizes):
+            counts = [count for count in sizes.values() if count > 1]
+            return (sum(t * (t - 1) * (2 * t + 5) for t in counts),
+                    sum(t * (t - 1) for t in counts),
+                    sum(t * (t - 1) * (t - 2) for t in counts))
+        tx, tx2, tx3 = tie_sums(tie_sizes_x)
+        ty, ty2, ty3 = tie_sums(tie_sizes_y)
+        var_s = (n * (n - 1) * (2 * n + 5) - tx - ty) / 18
+        if n > 1:
+            var_s += tx2 * ty2 / (2 * n * (n - 1))
+        if n > 2:
+            var_s += tx3 * ty3 / (9 * n * (n - 1) * (n - 2))
+        p = (2 * (1 - _ND.cdf(abs((conc - disc) / math.sqrt(var_s))))
+             if var_s > 0 else (0.0 if conc != disc else 1.0))
+        extra = {"concordant": conc, "discordant": disc,
+                 "ties_x": ties_x, "ties_y": ties_y,
+                 "p_value": p,
+                 "p_method": "two-sided normal approximation with tie-corrected Kendall S variance"}
     else:
         raise StatsError("method must be pearson|spearman|kendall")
     out = {"result": r, "method": method, "n": n, "r_squared": r * r, **extra}
@@ -681,6 +749,18 @@ def correlation(x, y, method="pearson", digits=None, rounding="half_even"):
         t = r * math.sqrt((n - 2) / (1 - r * r))
         out["t"] = t
         out["p_value"] = 2 * (1 - distribution("t", "cdf", abs(t), df=n - 2)["result"])
+    if method in ("spearman", "kendall") and n > 3:
+        out["confidence"] = conf
+        if abs(r) == 1:
+            out["ci"] = None
+            out["ci_method"] = "Fisher z approximation undefined at |r|=1"
+        else:
+            zcrit = _ND.inv_cdf(1 - (1 - conf) / 2)
+            zr = math.atanh(r)
+            se_z = 1 / math.sqrt(n - 3)
+            out["ci"] = [math.tanh(zr - zcrit * se_z),
+                         math.tanh(zr + zcrit * se_z)]
+            out["ci_method"] = "Fisher z approximation for rank correlation"
     return _out(out, digits=digits, rounding=rounding)
 
 
@@ -820,10 +900,74 @@ def _check_alt(alternative):
         raise StatsError("alternative must be two-sided|less|greater")
 
 
+_MAX_EXACT_PERMUTATIONS = 100_000
+
+
+def _mann_whitney_exact(ranks, n1, observed_u):
+    n = len(ranks)
+    total = math.comb(n, n1)
+    if total > _MAX_EXACT_PERMUTATIONS:
+        raise StatsError("exact Mann-Whitney exceeds permutation limit")
+    n2 = n - n1
+    centre = n1 * n2 / 2
+    distance = abs(observed_u - centre)
+    extreme = 0
+    for chosen in itertools.combinations(range(n), n1):
+        rank_sum = sum(ranks[i] for i in chosen)
+        u = rank_sum - n1 * (n1 + 1) / 2
+        if abs(u - centre) >= distance - 1e-12:
+            extreme += 1
+    return extreme / total
+
+
+def _wilcoxon_exact(ranks, observed_positive):
+    doubled = [round(rank * 2) for rank in ranks]
+    total_rank = sum(doubled)
+    observed = round(observed_positive * 2)
+    distance = abs(observed - total_rank / 2)
+    extreme = 0
+    count = 1 << len(doubled)
+    for mask in range(count):
+        rank_sum = sum(rank for i, rank in enumerate(doubled)
+                       if mask & (1 << i))
+        if abs(rank_sum - total_rank / 2) >= distance - 1e-12:
+            extreme += 1
+    return extreme / count
+
+
+def _median_ci(values, confidence):
+    ordered = sorted(values)
+    n = len(ordered)
+    alpha_half = (1 - confidence) / 2
+
+    # P(Binomial(n, .5) <= k-1) is the lower noncoverage tail for
+    # [X_(k), X_(n-k+1)]. Find the largest k meeting the requested level.
+    lo, hi, best = 1, n // 2, 0
+    while lo <= hi:
+        k = (lo + hi) // 2
+        tail = betainc(n - k + 1, k, 0.5)
+        if tail <= alpha_half:
+            best = k
+            lo = k + 1
+        else:
+            hi = k - 1
+    if best == 0:
+        return {"ci": [None, None], "lower_rank": None,
+                "upper_rank": None, "achieved_confidence": None,
+                "finite": False,
+                "note": "sample too small for a finite interval at this confidence"}
+    tail = betainc(n - best + 1, best, 0.5)
+    return {"ci": [ordered[best - 1], ordered[n - best]],
+            "lower_rank": best, "upper_rank": n - best + 1,
+            "achieved_confidence": 1 - 2 * tail, "finite": True,
+            "method": "exact distribution-free order-statistic interval"}
+
+
 def hypothesis(test, x=None, y=None, mu0=0.0, p0=None, successes=None,
                trials=None, successes2=None, trials2=None, observed=None,
                expected=None, table=None, groups=None, confidence=0.95,
-               alternative="two-sided", digits=None, rounding="half_even"):
+               alternative="two-sided", method="auto", digits=None,
+               rounding="half_even"):
     _check_alt(alternative)
     conf = num(confidence, "confidence")
     if not 0 < conf < 1:
@@ -855,6 +999,42 @@ def hypothesis(test, x=None, y=None, mu0=0.0, p0=None, successes=None,
         return done("t", t, _t_p(t, n - 1, alternative),
                     {"df": n - 1, "mean": mean, "ci": ci,
                      "cohens_d": (mean - mu0) / sd})
+    if test == "median_ci":
+        vs = nums(x, "x", 1)
+        interval = _median_ci(vs, conf)
+        median = statistics.median(vs)
+        return {"median": median, **interval, "confidence": conf,
+                "n": len(vs),
+                "formatted": (
+                    f"median={fmt(median, digits, rounding)}, "
+                    + (f"{conf:.0%} CI [{fmt(interval['ci'][0], digits, rounding)}, "
+                       f"{fmt(interval['ci'][1], digits, rounding)}]"
+                       if interval["finite"] else
+                       f"{conf:.0%} CI unbounded (sample too small)"))}
+    if test in ("variance_ci", "sd_ci"):
+        vs = nums(x, "x", 2)
+        sample_variance = statistics.variance(vs)
+        df = len(vs) - 1
+        qlo = distribution("chi_square", "quantile", p=alpha / 2,
+                           df=df)["result"]
+        qhi = distribution("chi_square", "quantile", p=1 - alpha / 2,
+                           df=df)["result"]
+        variance_ci = [df * sample_variance / qhi,
+                       df * sample_variance / qlo]
+        sd_ci = [math.sqrt(variance_ci[0]), math.sqrt(variance_ci[1])]
+        result = {"variance": sample_variance,
+                  "sd": math.sqrt(sample_variance),
+                  "variance_ci": variance_ci, "sd_ci": sd_ci,
+                  "confidence": conf, "df": df,
+                  "method": "chi-square; assumes normally distributed data",
+                  "n": len(vs)}
+        chosen = sd_ci if test == "sd_ci" else variance_ci
+        label = "sd" if test == "sd_ci" else "variance"
+        result["formatted"] = (
+            f"{label}={fmt(math.sqrt(sample_variance) if test == 'sd_ci' else sample_variance, digits, rounding)}, "
+            f"{conf:.0%} CI [{fmt(chosen[0], digits, rounding)}, "
+            f"{fmt(chosen[1], digits, rounding)}]")
+        return result
     if test in ("t_two_sample", "t_welch", "t_paired"):
         if test == "t_paired":
             a, b = pair(x, y)
@@ -980,11 +1160,22 @@ def hypothesis(test, x=None, y=None, mu0=0.0, p0=None, successes=None,
         u2 = len(a) * len(b) - u1
         u = min(u1, u2)
         mu_u = len(a) * len(b) / 2
+        if method not in ("auto", "exact", "asymptotic"):
+            raise StatsError("method must be auto|exact|asymptotic")
+        permutations = math.comb(len(a) + len(b), len(a))
+        exact = method == "exact" or (method == "auto"
+                                       and permutations <= _MAX_EXACT_PERMUTATIONS)
+        if exact:
+            p = _mann_whitney_exact(ranks, len(a), u1)
+            return done("U", u, p, {"U_x": u1, "U_y": u2,
+                                    "method": "exact permutation",
+                                    "note": "two-sided exact permutation p-value; ties retained"})
         sd_u = math.sqrt(len(a) * len(b) * (len(a) + len(b) + 1) / 12)
         z = (u - mu_u) / sd_u if sd_u else 0.0
-        p = 2 * min(_ND.cdf(z), 1 - _ND.cdf(z))  # normal approx, documented
+        p = 2 * min(_ND.cdf(z), 1 - _ND.cdf(z))
         return done("U", u, p, {"U_x": u1, "U_y": u2, "z_approx": z,
-                                "note": "p via normal approximation"})
+                                "method": "normal approximation",
+                                "note": "p via normal approximation; no tie correction"})
     if test == "wilcoxon":
         a, b = pair(x, y)
         diffs = [i - j for i, j in zip(a, b) if i != j]
@@ -995,10 +1186,21 @@ def hypothesis(test, x=None, y=None, mu0=0.0, p0=None, successes=None,
         wneg = sum(r for r, d in zip(ranks, diffs) if d < 0)
         w = min(wpos, wneg)
         n = len(diffs)
+        if method not in ("auto", "exact", "asymptotic"):
+            raise StatsError("method must be auto|exact|asymptotic")
+        exact = method == "exact" or (method == "auto"
+                                       and (1 << n) <= _MAX_EXACT_PERMUTATIONS)
+        if exact:
+            p = _wilcoxon_exact(ranks, wpos)
+            return done("W", w, p, {"W_positive": wpos,
+                                    "W_negative": wneg,
+                                    "method": "exact sign permutation",
+                                    "note": "two-sided exact sign-permutation p-value; zero differences omitted"})
         mu_w, sd_w = n * (n + 1) / 4, math.sqrt(n * (n + 1) * (2 * n + 1) / 24)
         z = (w - mu_w) / sd_w
         p = 2 * min(_ND.cdf(z), 1 - _ND.cdf(z))
         return done("W", w, p, {"W_positive": wpos, "W_negative": wneg,
+                                "method": "normal approximation",
                                 "note": "p via normal approximation"})
     if test == "sample_size_mean":
         sigma, margin = num(p0, "p0 (sigma)"), num(mu0, "mu0 (margin)")

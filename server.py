@@ -51,6 +51,9 @@ import signal_opt as signal_opt_mod  # noqa: E402
 import plotting as plotting_mod  # noqa: E402
 import symbolic as symbolic_mod  # noqa: E402
 import batch as batch_mod  # noqa: E402
+import power as power_mod  # noqa: E402
+import survival as survival_mod  # noqa: E402
+import multiple_testing as multiple_testing_mod  # noqa: E402
 
 
 def _physics(op, digits=None, rounding="half_even", **kw):
@@ -95,6 +98,12 @@ TOOLS = {
     "logistic_regression": (core.logistic_regression, "1-feature logistic regression"),
     "hypothesis": (core.hypothesis, "t/z/proportion/chi-square/ANOVA/"
                    "Mann-Whitney/Wilcoxon tests, CIs, effect sizes, sample size"),
+    "power_analysis": (power_mod.power_analysis,
+                       "Normal-approximation power and required sample size for mean and proportion tests"),
+    "survival": (survival_mod.survival,
+                 "Kaplan-Meier, log-rank, and binary-group Cox proportional hazards"),
+    "multiple_testing": (multiple_testing_mod.multiple_testing,
+                         "Holm and Benjamini-Hochberg p-value adjustment"),
     "timeseries": (core.timeseries, "Deltas, % changes, rolling stats, EMA, "
                    "CAGR, forecasts, autocorrelation, index rebasing"),
     "bayes": (core.bayes, "Bayes theorem, posterior odds, Beta-binomial, "
