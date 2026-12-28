@@ -1,4 +1,4 @@
-FROM python:3.13-alpine
+FROM python:3.15-alpine
 WORKDIR /app
 # Every module server.py imports must be in the image; copying *.py
 # keeps a new tool module from silently breaking container startup.
