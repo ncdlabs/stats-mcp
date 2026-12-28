@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Check README tool table is generated and current
+        run: python scripts/update_readme_tools.py --check
       - name: Run tests
         run: python -m unittest discover -p 'test_*.py' -v
       - name: Smoke test HTTP + stdio transports

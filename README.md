@@ -89,6 +89,10 @@ signatures, so they always match the callable surface.
 
 ## Tools
 
+<!-- BEGIN GENERATED: tools (scripts/update_readme_tools.py) -->
+
+_30 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
+
 | Tool | What it does |
 |---|---|
 | `evaluate` | Safe expression evaluator (AST allowlist, no `eval`): arithmetic, powers/roots, log/exp, trig/hyperbolic (rad/deg), factorial, gcd/lcm, constants, variables; exact rational result when possible |
@@ -121,6 +125,8 @@ signatures, so they always match the callable surface.
 | `board_stats` | Verbatim board counts/percents/deltas from caller-supplied counts or rows; stage sums are checked against the total — a mismatch is an error, never adjusted |
 | `format_number` | Deterministic formatting: digits, rounding mode, thousands separators, percent |
 | `batch` | Chained calls in one request: steps run server-side in order and arguments may reference earlier results as `{"$ref": "step_id.result"}`, so intermediates never pass through the model; `on_error` stop/continue, dependents of a failed step are skipped, never fed placeholders |
+
+<!-- END GENERATED: tools -->
 
 Every tool's `tools/list` description ends with a worked `Example:`
 call; the examples are executed by the test suite, so they cannot
@@ -231,7 +237,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 489 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 497 known-value tests
 ```
 
 Tests pin special functions and statistics against independently

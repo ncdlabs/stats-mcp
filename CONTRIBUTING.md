@@ -35,7 +35,11 @@ python3 server.py --stdio    # newline JSON-RPC for local MCP clients
    `core.StatsError` on bad input.
 2. Register it in `TOOLS` in `server.py` with a one-line description.
 3. Add known-value tests.
-4. Document it in `README.md` (tool table + example) and `SPEC.md`.
+4. Regenerate the README tool table
+   (`python3 scripts/update_readme_tools.py` -- membership, order,
+   and count come from the `TOOLS` registry; CI fails if the table
+   is stale), enrich the new tool's seeded row, add an example, and
+   document it in `SPEC.md`.
 5. Note it in `CHANGELOG.md` under Unreleased.
 
 ## Pull requests
