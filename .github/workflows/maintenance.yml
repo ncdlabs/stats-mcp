@@ -1,0 +1,17 @@
+name: Maintenance
+
+# Weekly auto-maintenance, public side (GitHub mirror): dead links
+# (internal + external) surface as a failed scheduled run instead of
+# rotting silently. Mirrors .gitea/workflows/maintenance.yml.
+on:
+  schedule:
+    - cron: "17 15 * * 1"  # Mondays 15:17 UTC
+  workflow_dispatch:
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Markdown links (internal + external)
+        run: python3 scripts/check_links.py

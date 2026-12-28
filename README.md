@@ -1,5 +1,10 @@
 # stats-mcp — deterministic science & math for LLM agents
 
+[![CI](https://github.com/ncdlabs/stats-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ncdlabs/stats-mcp/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/stats-mcp)](https://pypi.org/project/stats-mcp/)
+[![Python](https://img.shields.io/pypi/pyversions/stats-mcp)](https://pypi.org/project/stats-mcp/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 <!-- mcp-name: io.github.ncdlabs/stats-mcp -->
 
 LLMs are fluent and bad at arithmetic — and at physics, astronomy,
@@ -237,7 +242,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 498 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 502 known-value tests
 ```
 
 Tests pin special functions and statistics against independently

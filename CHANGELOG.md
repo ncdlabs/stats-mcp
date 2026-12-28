@@ -15,6 +15,10 @@ versioning is [SemVer](https://semver.org/).
 - PyPI auto-publish: pushes to main run the full test suite on
   GitHub, then publish to PyPI via Trusted Publishing (no stored
   token) when the version is not already published.
+- Auto-maintenance: Renovate config (grouped weekly Actions/packaging
+  bumps), weekly link-check workflows, GitHub release-notes
+  categories, README badges, and `scripts/bump_version.py` +
+  `scripts/check_links.py` (stdlib only, tested).
 
 ## [1.4.0] - 2026-12-27
 
