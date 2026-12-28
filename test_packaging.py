@@ -1,0 +1,84 @@
+"""Packaging metadata stays in sync: pyproject, server.json, README,
+and the modules server.py imports. No network, no build backend needed.
+"""
+import ast
+import json
+import os
+import re
+import tomllib
+import unittest
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def _read(name):
+    with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+class PackagingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pyproject = tomllib.loads(_read("pyproject.toml"))
+        cls.server_json = json.loads(_read("server.json"))
+        cls.readme = _read("README.md")
+
+    def test_versions_agree(self):
+        version = self.pyproject["project"]["version"]
+        self.assertEqual(version, self.server_json["version"])
+        self.assertEqual(
+            version, self.server_json["packages"][0]["version"])
+        server_py = _read("server.py")
+        self.assertIn(f'VERSION = "{version}"', server_py)
+        self.assertIn(f'__version__ = "{version}"',
+                      _read(os.path.join("stats_mcp", "__init__.py")))
+
+    def test_entrypoint_and_zero_deps(self):
+        project = self.pyproject["project"]
+        self.assertEqual(project["name"], "stats-mcp")
+        self.assertEqual(project["dependencies"], [])
+        self.assertEqual(project["scripts"]["stats-mcp"],
+                         "stats_mcp.server:main")
+        self.assertIn("sympy", str(
+            project["optional-dependencies"]["symbolic"]))
+
+    def test_wheel_includes_every_imported_module(self):
+        tree = ast.parse(_read("server.py"))
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        local = {m for m in imported
+                 if os.path.exists(os.path.join(ROOT, m + ".py"))}
+        force = self.pyproject["tool"]["hatch"]["build"]["targets"][
+            "wheel"]["force-include"]
+        shipped = {os.path.splitext(os.path.basename(src))[0]
+                   for src in force if src.endswith(".py")}
+        self.assertEqual(local | {"server"}, shipped)
+
+    def test_server_json_pypi_stdio(self):
+        pkg = self.server_json["packages"][0]
+        self.assertEqual(pkg["registryType"], "pypi")
+        self.assertEqual(pkg["identifier"], "stats-mcp")
+        self.assertEqual(pkg["transport"]["type"], "stdio")
+        self.assertEqual(pkg["packageArguments"][0]["value"], "--stdio")
+
+    def test_readme_install_and_registry_marker(self):
+        self.assertIn("pip install stats-mcp", self.readme)
+        self.assertIn("uvx stats-mcp --stdio", self.readme)
+        self.assertIn(
+            f"<!-- mcp-name: {self.server_json['name']} -->", self.readme)
+        self.assertNotIn("<this-repo>", self.readme)
+
+    def test_readme_test_count_matches_suite(self):
+        match = re.search(r"# (\d+) known-value tests", self.readme)
+        self.assertIsNotNone(match)
+        suite = unittest.defaultTestLoader.discover(
+            ROOT, pattern="test_*.py", top_level_dir=ROOT)
+        self.assertEqual(int(match.group(1)), suite.countTestCases())
+
+
+if __name__ == "__main__":
+    unittest.main()
