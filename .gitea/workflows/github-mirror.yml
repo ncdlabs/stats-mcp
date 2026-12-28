@@ -1,7 +1,8 @@
 name: GitHub mirror sync
 # Automatic mirror to github.com/ncdlabs/stats-mcp on every push to main.
-# GitHub repo is SHA-256, this repo is SHA-1; Git cannot push across
-# formats, so history is converted with fast-export/fast-import.
+# This repo is SHA-1. The GitHub repo was recreated SHA-1 on 2026-12-27
+# (was SHA-256); try a direct push first and convert history with
+# fast-export/fast-import only if GitHub rejects the hash algorithm.
 # Requires Actions secret GITHUB_PAT (fine-grained, Contents RW, this repo).
 on:
   push:
@@ -31,12 +32,20 @@ jobs:
           fi
           src_fmt=$(git rev-parse --show-object-format)
           echo "source format: $src_fmt $(git rev-parse --short HEAD)"
+          export MIRROR_TOKEN="$GITHUB_PAT" MIRROR_USER="LouGrossi"
+          cred='!f() { echo username=$MIRROR_USER; echo password=$MIRROR_TOKEN; }; f'
+          remote=https://github.com/ncdlabs/stats-mcp.git
+          git branch -f main HEAD
+          if git -c credential.helper="$cred" push --force "$remote" main:refs/heads/main; then
+            echo "mirrored to GitHub main (direct, same object format)"
+            exit 0
+          fi
+          echo "direct push failed; converting history to SHA-256 and retrying"
           work=$(mktemp -d)
           git init -q --object-format=sha256 -b main "$work/conv"
           git fast-export --quiet main | git -C "$work/conv" fast-import --quiet
           git -C "$work/conv" checkout -q -B main refs/heads/main
           diff <(git ls-files | sort) <(git -C "$work/conv" ls-files | sort)
-          export MIRROR_TOKEN="$GITHUB_PAT" MIRROR_USER="LouGrossi"
-          git -C "$work/conv" -c credential.helper='!f() { echo username=$MIRROR_USER; echo password=$MIRROR_TOKEN; }; f' \
-            push --force https://github.com/ncdlabs/stats-mcp.git HEAD:refs/heads/main
-          echo "mirrored to GitHub main"
+          git -C "$work/conv" -c credential.helper="$cred" \
+            push --force "$remote" HEAD:refs/heads/main
+          echo "mirrored to GitHub main (converted to SHA-256)"
