@@ -278,7 +278,10 @@ class HttpTests(unittest.TestCase):
                 b"POST /v1/tools/evaluate HTTP/1.1\r\nHost: x\r\n"
                 b"Authorization: Bearer s3cret\r\n"
                 b"Content-Type: application/json\r\n"
-                b"Content-Length: 100\r\n\r\n")
+                # The overload handler rejects before reading the body. Keep
+                # this request complete so Windows does not reset the socket
+                # while closing it with unread request bytes.
+                b"Content-Length: 0\r\n\r\n")
             self.assertIn(b" 503 ", resp.split(b"\r\n", 1)[0])
             release.set()
             first.join(10)
