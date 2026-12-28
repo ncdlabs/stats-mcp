@@ -62,6 +62,9 @@ packages = ["stats_mcp"]
 "units.py" = "stats_mcp/units.py"
 "power.py" = "stats_mcp/power.py"
 "survival.py" = "stats_mcp/survival.py"
+"uncertainty.py" = "stats_mcp/uncertainty.py"
+"multivariate.py" = "stats_mcp/multivariate.py"
+"agreement.py" = "stats_mcp/agreement.py"
 "skill/SKILL.md" = "stats_mcp/skill/SKILL.md"
 
 [tool.hatch.build.targets.sdist]
@@ -89,6 +92,9 @@ packages = ["stats_mcp"]
 "units.py" = "units.py"
 "power.py" = "power.py"
 "survival.py" = "survival.py"
+"uncertainty.py" = "uncertainty.py"
+"multivariate.py" = "multivariate.py"
+"agreement.py" = "agreement.py"
 "skill/SKILL.md" = "skill/SKILL.md"
 "server.json" = "server.json"
 "test_packaging.py" = "test_packaging.py"
