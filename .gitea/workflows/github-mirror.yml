@@ -17,12 +17,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Lou's gate: mirror only after tests pass on this exact commit.
+      - name: Run tests (mirror gate)
+        run: python3 -m unittest discover -p 'test_*.py'
       - name: Convert to SHA-256 and push
         env:
           GITHUB_PAT: ${{ secrets.GITHUB_PAT }}
         run: |
           set -euo pipefail
-          test -n "$GITHUB_PAT"
+          if [ -z "${GITHUB_PAT:-}" ]; then
+            echo "::error::Actions secret GITHUB_PAT is not set on ncdlabs/stats-mcp (Settings > Actions > Secrets). Mirror cannot push to GitHub without it."
+            exit 1
+          fi
           src_fmt=$(git rev-parse --show-object-format)
           echo "source format: $src_fmt $(git rev-parse --short HEAD)"
           work=$(mktemp -d)
