@@ -96,7 +96,7 @@ signatures, so they always match the callable surface.
 
 <!-- BEGIN GENERATED: tools (scripts/update_readme_tools.py) -->
 
-_30 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
+_33 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
 
 | Tool | What it does |
 |---|---|
