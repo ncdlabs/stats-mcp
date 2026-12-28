@@ -212,6 +212,7 @@ class TestCombinatorics(unittest.TestCase):
         out = exact("multinomial", n=10, groups=[3, 3])
         self.assertEqual(out["result"], "4200")
         self.assertEqual(out["remainder"], "4")
+        self.assertEqual(out["formatted"], "10!/(3! 3! 4!) = 4200")
         with self.assertRaises(StatsError):
             exact("combinations", n=5, k=7)
         with self.assertRaises(StatsError):

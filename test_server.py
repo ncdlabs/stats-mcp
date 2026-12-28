@@ -192,7 +192,10 @@ class HttpTests(unittest.TestCase):
             sock.sendall(payload)
             chunks = []
             while True:
-                chunk = sock.recv(65536)
+                try:
+                    chunk = sock.recv(65536)
+                except ConnectionResetError:
+                    break
                 if not chunk:
                     break
                 chunks.append(chunk)
@@ -260,10 +263,12 @@ class HttpTests(unittest.TestCase):
                 daemon=True)
             first.start()
             self.assertTrue(entered.wait(10))
-            code, obj = self.request("/v1/tools/evaluate",
-                                     {"expression": "1+1"},
-                                     headers=self.auth())
-            self.assertEqual(code, 503)
+            resp = self.raw_request(
+                b"POST /v1/tools/evaluate HTTP/1.1\r\nHost: x\r\n"
+                b"Authorization: Bearer s3cret\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: 100\r\n\r\n")
+            self.assertIn(b" 503 ", resp.split(b"\r\n", 1)[0])
             release.set()
             first.join(10)
             self.assertEqual(results["first"][0], 200)

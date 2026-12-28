@@ -759,12 +759,12 @@ def _multinomial(kw, digits, rounding):
     for g in groups + ([remainder] if remainder else []):
         r *= math.comb(remaining, g)
         remaining -= g
+    divisor = " ".join(
+        str(g) + "!" for g in groups + ([remainder] if remainder else []))
     return _int_out(r, {"n": _int_str(n),
                         "groups": [_int_str(g) for g in groups],
                         "remainder": _int_str(remainder)},
-                    formatted=f"{n}!/({' '.join(
-                        str(g) + '!' for g in
-                        groups + ([remainder] if remainder else []))})"
+                    formatted=f"{n}!/({divisor})"
                               f" = {_int_str(r)}")
 
 
@@ -883,9 +883,9 @@ def _gcd_lcm(op):
                 if _digit_count(r) > MAX_RESULT_DIGITS:
                     raise StatsError(f"result would exceed "
                                      f"{MAX_RESULT_DIGITS} digits")
+        values_text = ", ".join(_int_str(v) for v in vals)
         return _int_out(r, {"values": [_int_str(v) for v in vals]},
-                        formatted=f"{op}({', '.join(
-                            _int_str(v) for v in vals)})"
+                        formatted=f"{op}({values_text})"
                                   f" = {_int_str(r)}")
     return handler
 

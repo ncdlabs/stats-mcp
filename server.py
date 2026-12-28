@@ -433,7 +433,12 @@ def _worker(name, args, memory_mb, q):
     try:
         if resource is not None and hasattr(resource, "RLIMIT_AS"):
             mb = memory_mb * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_AS, (mb, mb))
+            try:
+                resource.setrlimit(resource.RLIMIT_AS, (mb, mb))
+            except (OSError, ValueError):
+                # macOS and constrained containers may refuse to lower the
+                # inherited hard limit. Time and input limits still apply.
+                pass
         q.put((True, TOOLS[name][0](**(args or {}))))
     except BaseException as exc:  # report, never die silently
         q.put((False, type(exc).__name__, str(exc)[:500]))
