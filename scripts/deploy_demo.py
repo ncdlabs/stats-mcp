@@ -83,7 +83,7 @@ def main():
                 "metadata": {"name": cm, "namespace": NS,
                              "labels": {"app": "stats-demo-code"}},
                 "data": data}
-    kubectl("apply", "-f", "-", inp=json.dumps(manifest))
+    kubectl("apply", "--server-side", "--force-conflicts", "-f", "-", inp=json.dumps(manifest))  # client-side last-applied annotation exceeds 256KiB
     print(f"applied {cm} ({len(data)} files)")
     patch_deploy("stats-demo-staging", cm, sha)
     smoke("stats-demo-staging", server.VERSION, len(server.TOOLS))
