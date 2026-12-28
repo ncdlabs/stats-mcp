@@ -2,9 +2,11 @@
 
 ## Reporting
 
-Please report vulnerabilities privately to the maintainers (use the
-repository's private vulnerability reporting if enabled) rather than
-opening a public issue. Include a reproduction if you can.
+Please report vulnerabilities privately rather than opening a public
+issue: use the repository's private vulnerability reporting
+(Security tab → Report a vulnerability) or email
+[help@ncdlabs.com](mailto:help@ncdlabs.com). Include a reproduction
+if you can.
 
 ## Deployment guidance
 
