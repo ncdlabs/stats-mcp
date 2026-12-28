@@ -31,7 +31,7 @@ try:
 except ImportError:  # pragma: no cover - Windows
     resource = None
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import algebra as algebra_mod  # noqa: E402
@@ -50,6 +50,7 @@ import chemistry as chemistry_mod  # noqa: E402
 import signal_opt as signal_opt_mod  # noqa: E402
 import plotting as plotting_mod  # noqa: E402
 import symbolic as symbolic_mod  # noqa: E402
+import batch as batch_mod  # noqa: E402
 
 
 def _physics(op, digits=None, rounding="half_even", **kw):
@@ -62,6 +63,21 @@ def _physics(op, digits=None, rounding="half_even", **kw):
         if "unknown" not in str(exc):
             raise
     return physics_em_mod.physics_em(op, digits=digits, rounding=rounding, **kw)
+
+def _dispatch_direct(name, arguments):
+    if name not in TOOLS:
+        raise core.StatsError(f"unknown tool {name!r}; tools: "
+                              f"{sorted(TOOLS)}")
+    try:
+        return TOOLS[name][0](**arguments)
+    except TypeError as exc:  # bad argument shape is a step error
+        raise core.StatsError(str(exc)) from None
+
+
+def _batch(steps, on_error="stop"):
+    """Chained calls with $ref substitution between steps."""
+    return batch_mod.run_batch(steps, _dispatch_direct, on_error=on_error)
+
 
 TOOLS = {
     "evaluate": (core.evaluate, "Safe expression evaluator: arithmetic, "
@@ -87,8 +103,10 @@ TOOLS = {
                 "systems, determinant/inverse/rank, compose, derivative/integral"),
     "dates": (dates_mod.dates, "ISO date/datetime diff/add, business days "
               "with holidays, age, weekday, duration; no hidden today/now"),
-    "units": (units_mod.units, "Unit conversion: length/mass/volume/area/"
-              "speed/time/data/energy/pressure/temperature"),
+    "units": (units_mod.units, "Unit conversion plus dimensional "
+              "analysis: dimension/dimensional_check/quantity ops parse "
+              "compound units (kg*m/s^2, N, kWh), refuse mismatched "
+              "dimensions on add/sub/compare"),
     "currency": (units_mod.currency, "Currency convert at caller-supplied "
                  "rate (never fetched), format, exact-cent split, compound, "
                  "loan, NPV, IRR"),
@@ -115,7 +133,7 @@ TOOLS = {
     "signal": (signal_opt_mod.signal, "Signal processing: DFT/FFT, windows, PSD, convolution/correlation, smoothing, peaks, FIR"),
     "optimization": (signal_opt_mod.optimization, "Optimization/fitting: Nelder-Mead, bounded/gradient, nonlinear least squares, linear programming"),
     "plot": (plotting_mod.plot, "Deterministic SVG line/scatter/bar/histogram/function plots with underlying data and spec"),
-    "symbolic": (symbolic_mod.symbolic_math, "Optional SymPy symbolic math (simplify/factor/solve/diff/integrate/limit/series/LaTeX); honest unavailable without extra, AST allowlist, isolated timeout"),
+    "symbolic": (symbolic_mod.symbolic_math, "Optional SymPy symbolic math (simplify/factor/solve/diff/integrate/limit/series/apart/roots/summation/product/dsolve ODE/LaTeX); honest unavailable without extra, AST allowlist, isolated timeout"),
     "board_template": (board_mod.board_template,
                        "Board-stat SQL template + exact board-query command"),
     "board_stats": (board_mod.board_stats,
@@ -127,6 +145,63 @@ TOOLS = {
                           "formatted": core.fmt(core.num(value), digits,
                                                 rounding, thousands, percent)},
                       "Deterministic number formatting"),
+    "batch": (_batch, "Chained tool calls in one request: steps run "
+              "server-side in order, arguments may reference earlier "
+              "results as {\"$ref\": \"step_id.result\"} so intermediates "
+              "never pass through the model; on_error stop|continue"),
+}
+
+# One worked example per tool, embedded in tools/list descriptions so
+# the calling model sees a valid call shape.  Every example is
+# executed by test_examples.py -- an example that stops working
+# fails CI, it does not silently rot.
+EXAMPLES = {
+    "evaluate": {"expression": "269/425*100", "digits": 1},
+    "arithmetic": {"op": "add", "a": 2, "b": 3},
+    "percent_ratio": {"op": "percent_of", "a": 25, "b": 200},
+    "describe": {"values": [1, 2, 3, 4]},
+    "distribution": {"name": "normal", "fn": "cdf", "x": 1.96},
+    "correlation": {"x": [1, 2, 3], "y": [2, 4, 5]},
+    "regression": {"x": [1, 2, 3], "y": [2, 4, 6], "predict": 4},
+    "logistic_regression": {"x": [0, 1, 2, 3, 4, 5, 6],
+                            "y": [0, 0, 1, 0, 1, 1, 1]},
+    "hypothesis": {"test": "t_one_sample", "x": [1, 2, 3, 4], "mu0": 2},
+    "timeseries": {"op": "deltas", "values": [100, 110, 121]},
+    "bayes": {"op": "theorem", "prior": 0.01, "sensitivity": 0.99,
+              "specificity": 0.95},
+    "algebra": {"op": "factor", "p": "x^2-5x+6"},
+    "dates": {"op": "business_days", "a": "2026-12-24",
+              "b": "2026-12-31", "holidays": ["2026-12-25"]},
+    "units": {"op": "quantity", "operation": "mul",
+              "a": {"value": 2, "unit": "kg"},
+              "b": {"value": 3, "unit": "m/s^2"}, "to_unit": "N"},
+    "currency": {"op": "convert", "amount": 100, "rate": 0.92,
+                 "from_code": "USD", "to_code": "EUR"},
+    "compare": {"op": "diff", "a": 80, "b": 100, "digits": 1},
+    "physics": {"op": "kinetic_energy", "mass": 2, "velocity": 3},
+    "quantum_astro": {"op": "photon", "wavelength_m": 5e-07},
+    "advanced_math": {"op": "derivative", "expression": "x^2", "x": 3},
+    "compsci": {"op": "amdahl", "parallel_fraction": 0.9,
+                "processors": 4},
+    "exact": {"op": "factorial", "n": 20},
+    "chemistry": {"op": "molar_mass", "formula": "H2O"},
+    "signal": {"op": "dft", "values": [1, 0, 0, 0]},
+    "optimization": {"op": "minimize", "expression": "(x-2)^2",
+                     "x0": 0},
+    "plot": {"spec": {"type": "line", "x": [1, 2, 3],
+                      "y": [1, 4, 9]}},
+    "symbolic": {"op": "dsolve", "expression": "y",
+                 "ics": {"x0": 0, "y0": 1}},
+    "board_template": {"template": "done_open"},
+    "board_stats": {"counts": {"done": 269, "open": 156}, "total": 425},
+    "format_number": {"value": 1234.567, "digits": 2,
+                      "thousands": True},
+    "batch": {"steps": [
+        {"id": "mean", "tool": "describe",
+         "arguments": {"values": [1, 2, 3, 4]}},
+        {"id": "pct", "tool": "percent_ratio",
+         "arguments": {"op": "percent_of",
+                       "a": {"$ref": "mean.mean"}, "b": 10}}]},
 }
 
 # Schemas are generated from each tool function's signature so
@@ -452,7 +527,9 @@ def handle_rpc(body, config=None):
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": [{"name": n, "description": d,
+        return ok({"tools": [{"name": n,
+                              "description": d + " Example: " +
+                              json.dumps(EXAMPLES[n]),
                               "inputSchema": SCHEMAS[n]}
                              for n, (_, d) in sorted(TOOLS.items())]})
     if method == "tools/call":

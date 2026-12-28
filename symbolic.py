@@ -41,6 +41,13 @@ Ops
   solve                        expression/equation (may contain "="),
                                or equations=[...] with variables=[...];
                                rhs=0 for a bare expression
+  apart/together/cancel        rational-function normal forms
+  trigsimp/powsimp             trig/power simplification
+  roots                        polynomial roots with multiplicity
+  summation/product            expression, variable, a, b (exact;
+                               a/b may be oo for convergent series)
+  dsolve                       dy/dx = expression in x,y; variable=x,
+                               dependent="y", optional ics={"x0":0,"y0":1}
 
 Syntax: ** or ^ for powers; implicit multiplication after a number or
 closing paren (2x, 2(x+1), (x+1)(x+2)); functions sin cos tan sec csc
@@ -87,11 +94,16 @@ _OPS = {
     "differentiate": "diff", "integrate": "integrate",
     "integral": "integrate", "limit": "limit", "series": "series",
     "substitute": "substitute", "subs": "substitute", "solve": "solve",
+    "apart": "apart", "together": "together", "cancel": "cancel",
+    "trigsimp": "trigsimp", "powsimp": "powsimp", "roots": "roots",
+    "summation": "summation", "sum": "summation",
+    "product": "product", "dsolve": "dsolve", "ode": "dsolve",
 }
 _ALLOWED_KW = {
     "expression", "expr", "equation", "equations", "variable", "variables",
     "order", "point", "center", "side", "a", "b", "lower", "upper",
     "values", "substitutions", "rhs", "n_terms", "terms",
+    "dependent", "ics",
 }
 _SYMBOL_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,15}\Z")
 _CONSTANTS = {"pi", "E", "I", "oo", "EulerGamma", "Catalan", "GoldenRatio"}
@@ -490,6 +502,42 @@ def _solve(sp, kw, symbols):
     }
 
 
+def _dsolve(sp, kw, symbols, expr):
+    """dy/dx = expr(x, y), exact, with optional initial condition."""
+    var = _one_var(sp, kw, symbols) if kw.get("variable") else \
+        _symbol(sp, "x", symbols)
+    dep_name = kw.get("dependent", "y")
+    if not isinstance(dep_name, str) or not _SYMBOL_RE.match(dep_name):
+        raise StatsError("dependent must be a symbol name like \"y\"")
+    if dep_name == str(var):
+        raise StatsError("dependent and variable must differ")
+    dep = _symbol(sp, dep_name, symbols)
+    func = sp.Function(dep_name)(var)
+    rhs = expr.subs(dep, func)
+    ics = kw.get("ics")
+    kwargs = {}
+    if ics is not None:
+        if not isinstance(ics, dict) or set(ics) != {"x0", "y0"}:
+            raise StatsError('ics must be {"x0": ..., "y0": ...}')
+        x0 = _parse_value(sp, ics["x0"], symbols, "ics.x0")
+        y0 = _parse_value(sp, ics["y0"], symbols, "ics.y0")
+        kwargs["ics"] = {func.subs(var, x0): y0}
+    sol = sp.dsolve(sp.Eq(sp.Derivative(func, var), rhs), func, **kwargs)
+    sols = sol if isinstance(sol, list) else [sol]
+    if len(sols) > MAX_SOLUTIONS:
+        raise StatsError("too many ODE solutions; refusing to truncate")
+    result = [_s(s) for s in sols]
+    formatted = "; ".join(result)
+    if len(formatted) > MAX_OUTPUT_LEN:
+        raise StatsError("ODE solution too large to render exactly")
+    return {"op": "dsolve", "result": result, "formatted": formatted,
+            "latex": [_latex(sp, s) for s in sols], "exact": True,
+            "symbols": sorted(symbols), "variable": str(var),
+            "dependent": dep_name,
+            "unevaluated": any(_unevaluated(sp, s) for s in sols),
+            "method": "SymPy exact symbolic (AST-allowlist parser)"}
+
+
 def _compute(op, kw):
     """Run one op in-process. Callers go through symbolic_math."""
     sp = _load_sympy()
@@ -521,6 +569,42 @@ def _compute(op, kw):
                 sp, value, symbols, f"values[{name!r}]")
         out = _check_defined(sp, expr.subs(subs))
         return _result(sp, op, out, symbols)
+    if op in ("apart", "together", "cancel", "trigsimp", "powsimp"):
+        fn = {"apart": sp.apart, "together": sp.together,
+              "cancel": sp.cancel, "trigsimp": sp.trigsimp,
+              "powsimp": sp.powsimp}[op]
+        return _result(sp, op, _check_defined(sp, fn(expr)), symbols)
+    if op == "roots":
+        var = _one_var(sp, kw, symbols)
+        found = sp.roots(expr, var)
+        if len(found) > MAX_SOLUTIONS:
+            raise StatsError("too many roots; refusing to truncate")
+        result = [{"root": _s(r), "multiplicity": int(m)}
+                  for r, m in sorted(found.items(),
+                                     key=lambda kv: _s(kv[0]))]
+        formatted = "; ".join(
+            f"{var} = {r['root']}" + (f" (x{r['multiplicity']})"
+                                      if r["multiplicity"] > 1 else "")
+            for r in result) or "no roots found (not a polynomial?)"
+        return {"op": "roots", "result": result, "formatted": formatted,
+                "latex": [_latex(sp, r) for r in found],
+                "exact": True, "symbols": sorted(symbols),
+                "variable": str(var), "unevaluated": False,
+                "method": "SymPy exact symbolic (AST-allowlist parser)"}
+    if op in ("summation", "product"):
+        var = _one_var(sp, kw, symbols)
+        a = _pick(kw, "a", "lower")
+        b = _pick(kw, "b", "upper")
+        if a is None or b is None:
+            raise StatsError(f"{op} needs both a and b")
+        lo = _parse_value(sp, a, symbols, "a")
+        hi = _parse_value(sp, b, symbols, "b")
+        fn = sp.summation if op == "summation" else sp.product
+        out = fn(expr, (var, lo, hi))
+        return _result(sp, op, _check_defined(sp, out), symbols,
+                       {"variable": str(var), "a": _s(lo), "b": _s(hi)})
+    if op == "dsolve":
+        return _dsolve(sp, kw, symbols, expr)
     var = _one_var(sp, kw, symbols)
     extra = {"variable": str(var)}
     if op == "diff":

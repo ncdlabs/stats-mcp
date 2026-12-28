@@ -170,11 +170,18 @@ def _from_kelvin(k, unit):
 
 
 def units(op, value=None, from_unit=None, to_unit=None, category=None,
-          digits=None, rounding="half_even"):
-    """Convert between units, or list what is supported.
+          digits=None, rounding="half_even", unit=None, lhs=None, rhs=None,
+          operation=None, a=None, b=None, exponent=None):
+    """Convert between units, or do dimensional analysis.
 
     op="convert": value, from_unit, to_unit -> result in to_unit.
     op="list_units": optional category filter -> units per category.
+    op="dimension": unit expression ("kg*m/s^2", "kWh", "N") ->
+        dimension vector, SI factor and canonical SI unit.
+    op="dimensional_check": lhs, rhs unit expressions -> compatible?
+    op="quantity": operation add|sub|mul|div|pow|sqrt|compare with
+        a={"value":..,"unit":..}, b=... (pow: exponent), optional
+        to_unit. Add/sub/compare refuse mismatched dimensions.
     """
     _check_rounding(rounding)
     if op == "list_units":
@@ -188,8 +195,17 @@ def units(op, value=None, from_unit=None, to_unit=None, category=None,
         return {"result": table, "categories": sorted(table),
                 "formatted": "; ".join(
                     f"{cat}: {', '.join(us)}" for cat, us in table.items())}
+    if op == "dimension":
+        return _dimension_op(unit if unit is not None else from_unit)
+    if op == "dimensional_check":
+        return _dimensional_check(lhs, rhs)
+    if op == "quantity":
+        return _quantity(operation, a, b, exponent, to_unit,
+                         digits, rounding)
     if op != "convert":
-        raise StatsError("units op must be convert|list_units")
+        raise StatsError(
+            "units op must be convert|list_units|dimension|"
+            "dimensional_check|quantity")
     v = num(value, "value")
     src = _canonical_unit(from_unit, "from_unit")
     dst = _canonical_unit(to_unit, "to_unit")
@@ -444,3 +460,350 @@ def _irr(cfs):
             return (lo + hi) / 2
         prev_r, prev_v = r, v
     raise StatsError("irr: no sign change in NPV over the searched range")
+
+
+# ------------------------------------------------------- dimensional analysis
+# Dimension vector order: mass, length, time, current, temperature,
+# amount, luminous intensity, data.  Data is tracked as its own
+# dimension so bytes can never silently add to metres.  Temperature
+# C/F are affine and therefore refused inside compound expressions;
+# K (and temperature differences) compose normally.
+_DIM_NAMES = ("mass", "length", "time", "current", "temperature",
+              "amount", "luminous", "data")
+_DIM_SYMBOLS = ("kg", "m", "s", "A", "K", "mol", "cd", "byte")
+
+
+def _dim(m=0, l=0, t=0, i=0, th=0, n=0, j=0, d=0):
+    return (m, l, t, i, th, n, j, d)
+
+
+_CATEGORY_DIM = {  # category -> (dimension, factor scale to SI base)
+    "length": (_dim(l=1), 1.0), "mass": (_dim(m=1), 1.0),
+    "volume": (_dim(l=3), 1e-3),  # _UNITS volume factors are per litre
+    "area": (_dim(l=2), 1.0), "speed": (_dim(l=1, t=-1), 1.0),
+    "time": (_dim(t=1), 1.0), "data": (_dim(d=1), 1.0),
+    "energy": (_dim(m=1, l=2, t=-2), 1.0),
+    "pressure": (_dim(m=1, l=-1, t=-2), 1.0),
+}
+
+# unit -> (dimension, factor to coherent SI).  Derived SI + common
+# prefixed forms; everything in _UNITS is folded in below.
+_DERIVED = {
+    "A": (_dim(i=1), 1.0), "mA": (_dim(i=1), 1e-3),
+    "uA": (_dim(i=1), 1e-6), "kA": (_dim(i=1), 1e3),
+    "K": (_dim(th=1), 1.0), "mol": (_dim(n=1), 1.0),
+    "mmol": (_dim(n=1), 1e-3), "umol": (_dim(n=1), 1e-6),
+    "kmol": (_dim(n=1), 1e3), "cd": (_dim(j=1), 1.0),
+    "Hz": (_dim(t=-1), 1.0), "kHz": (_dim(t=-1), 1e3),
+    "MHz": (_dim(t=-1), 1e6), "GHz": (_dim(t=-1), 1e9),
+    "N": (_dim(m=1, l=1, t=-2), 1.0), "kN": (_dim(m=1, l=1, t=-2), 1e3),
+    "mN": (_dim(m=1, l=1, t=-2), 1e-3),
+    "dyn": (_dim(m=1, l=1, t=-2), 1e-5),
+    "lbf": (_dim(m=1, l=1, t=-2), 4.4482216152605),
+    "W": (_dim(m=1, l=2, t=-3), 1.0), "kW": (_dim(m=1, l=2, t=-3), 1e3),
+    "MW": (_dim(m=1, l=2, t=-3), 1e6), "mW": (_dim(m=1, l=2, t=-3), 1e-3),
+    "hp": (_dim(m=1, l=2, t=-3), 745.6998715822702),
+    "C": (_dim(t=1, i=1), 1.0),  # coulomb; degC stays temperature-only
+    "V": (_dim(m=1, l=2, t=-3, i=-1), 1.0),
+    "mV": (_dim(m=1, l=2, t=-3, i=-1), 1e-3),
+    "kV": (_dim(m=1, l=2, t=-3, i=-1), 1e3),
+    "ohm": (_dim(m=1, l=2, t=-3, i=-2), 1.0),
+    "Ω": (_dim(m=1, l=2, t=-3, i=-2), 1.0),
+    "F": (_dim(m=-1, l=-2, t=4, i=2), 1.0),
+    "uF": (_dim(m=-1, l=-2, t=4, i=2), 1e-6),
+    "H": (_dim(m=1, l=2, t=-2, i=-2), 1.0),
+    "T": (_dim(m=1, t=-2, i=-1), 1.0),
+    "Wb": (_dim(m=1, l=2, t=-2, i=-1), 1.0),
+    "lm": (_dim(j=1), 1.0), "lx": (_dim(l=-2, j=1), 1.0),
+    "Bq": (_dim(t=-1), 1.0), "Gy": (_dim(l=2, t=-2), 1.0),
+    "Sv": (_dim(l=2, t=-2), 1.0), "kat": (_dim(t=-1, n=1), 1.0),
+    "rad": (_dim(), 1.0), "sr": (_dim(), 1.0),
+    "deg": (_dim(), math.pi / 180), "rev": (_dim(), 2 * math.pi),
+    "rpm": (_dim(t=-1), 2 * math.pi / 60),
+    "L": (_dim(l=3), 1e-3), "mL": (_dim(l=3), 1e-6),
+    "g": (_dim(m=1), 1e-3),
+}
+# NOTE: bare "C"/"F" are coulomb/farad in compound expressions;
+# temperature conversion keeps its own affine path in convert.
+
+_DIMENSION_NAMES = {
+    _dim(): "dimensionless", _dim(l=1): "length", _dim(m=1): "mass",
+    _dim(t=1): "time", _dim(l=2): "area", _dim(l=3): "volume",
+    _dim(l=1, t=-1): "speed", _dim(l=1, t=-2): "acceleration",
+    _dim(m=1, l=1, t=-2): "force", _dim(m=1, l=2, t=-2): "energy",
+    _dim(m=1, l=2, t=-3): "power", _dim(m=1, l=-1, t=-2): "pressure",
+    _dim(t=-1): "frequency", _dim(m=1, l=1, t=-1): "momentum",
+    _dim(m=1, l=2, t=-1): "angular momentum",
+    _dim(i=1): "electric current", _dim(t=1, i=1): "electric charge",
+    _dim(m=1, l=2, t=-3, i=-1): "electric potential",
+    _dim(m=1, l=2, t=-3, i=-2): "electric resistance",
+    _dim(th=1): "temperature", _dim(n=1): "amount of substance",
+    _dim(d=1): "data", _dim(d=1, t=-1): "data rate",
+    _dim(m=1, l=-3): "density", _dim(n=1, l=-3): "molar concentration",
+}
+
+
+def _unit_dimension(name):
+    """(dimension, SI factor) for one unit token, or StatsError."""
+    if name in _DERIVED:
+        return _DERIVED[name]
+    try:
+        canon = _canonical_unit(name, "unit")
+    except StatsError:
+        raise StatsError(f"unknown unit in expression: {name!r}")
+    cat = _UNIT_CATEGORY[canon]
+    if cat == "temperature":
+        if canon == "K":
+            return _dim(th=1), 1.0
+        raise StatsError(
+            f"{canon} is affine and cannot compose in a unit "
+            "expression; use K for temperature dimensions")
+    dim, scale = _CATEGORY_DIM[cat]
+    return dim, _UNITS[cat][canon] * scale
+
+
+def _parse_unit_expr(text):
+    """Parse 'kg*m/s^2', 'km/h', '(m/s)^2', 'N*m' -> (dim, si_factor).
+
+    Grammar: expr := term (('*'|'/'|whitespace) term)*;
+    term := factor (('^'|'**') int)?; factor := unit | '(' expr ')'.
+    """
+    if not isinstance(text, str) or not text.strip() or len(text) > 200:
+        raise StatsError("unit expression must be a string <=200 chars")
+    tokens, i, s = [], 0, text.strip()
+    while i < len(s):
+        ch = s[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch in "*/()":
+            tokens.append(ch)
+            i += 1
+        elif ch == "^" or s.startswith("**", i):
+            tokens.append("^")
+            i += 2 if s.startswith("**", i) else 1
+        elif ch in "+-" and tokens and tokens[-1] == "^":
+            j = i + 1
+            while j < len(s) and s[j].isdigit():
+                j += 1
+            tokens.append(s[i:j])
+            i = j
+        elif ch.isdigit() and tokens and tokens[-1] == "^":
+            j = i
+            while j < len(s) and s[j].isdigit():
+                j += 1
+            tokens.append(s[i:j])
+            i = j
+        elif ch.isalpha() or ch in "µΩ°":
+            j = i
+            while j < len(s) and (s[j].isalnum() or s[j] in "_µΩ°"):
+                j += 1
+            tokens.append(s[i:j])
+            i = j
+        else:
+            raise StatsError(
+                f"invalid character {ch!r} in unit expression {text!r}")
+    if not tokens or len(tokens) > 64:
+        raise StatsError("unit expression is empty or too complex")
+    pos = 0
+
+    def peek():
+        return tokens[pos] if pos < len(tokens) else None
+
+    def parse_expr():
+        nonlocal pos
+        dim, factor = parse_term()
+        while True:
+            tok = peek()
+            if tok in ("*", "/"):
+                pos += 1
+                d2, f2 = parse_term()
+                if tok == "*":
+                    dim = tuple(x + y for x, y in zip(dim, d2))
+                    factor *= f2
+                else:
+                    dim = tuple(x - y for x, y in zip(dim, d2))
+                    factor /= f2
+            elif tok is not None and tok not in (")", "^"):
+                # whitespace juxtaposition means multiplication
+                d2, f2 = parse_term()
+                dim = tuple(x + y for x, y in zip(dim, d2))
+                factor *= f2
+            else:
+                return dim, factor
+
+    def parse_term():
+        nonlocal pos
+        dim, factor = parse_factor()
+        if peek() == "^":
+            pos += 1
+            tok = peek()
+            if tok is None or not tok.lstrip("+-").isdigit():
+                raise StatsError("unit exponent must be an integer")
+            pos += 1
+            exp = int(tok)
+            if not -12 <= exp <= 12:
+                raise StatsError("unit exponent must be -12..12")
+            dim = tuple(x * exp for x in dim)
+            factor = factor ** exp
+        return dim, factor
+
+    def parse_factor():
+        nonlocal pos
+        tok = peek()
+        if tok == "(":
+            pos += 1
+            dim, factor = parse_expr()
+            if peek() != ")":
+                raise StatsError("unbalanced '(' in unit expression")
+            pos += 1
+            return dim, factor
+        if tok is None or tok in ("*", "/", ")", "^"):
+            raise StatsError(f"malformed unit expression {text!r}")
+        pos += 1
+        # trailing digits are part of units like m2/cm3 handled by the
+        # tokenizer; a bare number is never a unit
+        if tok[0].isdigit():
+            raise StatsError(f"{tok!r} is not a unit")
+        return _unit_dimension(tok)
+
+    dim, factor = parse_expr()
+    if pos != len(tokens):
+        raise StatsError(f"malformed unit expression {text!r}")
+    if not math.isfinite(factor) or factor <= 0:
+        raise StatsError("unit factor is not finite")
+    return dim, factor
+
+
+def _canonical_si(dim):
+    num_parts, den_parts = [], []
+    for sym, exp in zip(_DIM_SYMBOLS, dim):
+        if exp > 0:
+            num_parts.append(sym if exp == 1 else f"{sym}^{exp}")
+        elif exp < 0:
+            den_parts.append(sym if exp == -1 else f"{sym}^{-exp}")
+    if not num_parts and not den_parts:
+        return "1"
+    out = "*".join(num_parts) if num_parts else "1"
+    if den_parts:
+        out += "/" + "*".join(den_parts)
+    return out
+
+
+def _dim_dict(dim):
+    return {name: exp for name, exp in zip(_DIM_NAMES, dim) if exp}
+
+
+def _dimension_op(unit_expr):
+    dim, factor = _parse_unit_expr(unit_expr)
+    name = _DIMENSION_NAMES.get(dim)
+    out = {"result": _canonical_si(dim), "unit": unit_expr,
+           "dimension": _dim_dict(dim), "dimension_name": name,
+           "si_factor": factor, "canonical_si_unit": _canonical_si(dim)}
+    label = f" ({name})" if name else ""
+    return _out(out, f"{unit_expr} = {fmt(factor)} "
+                     f"{_canonical_si(dim)}{label}")
+
+
+def _dimensional_check(lhs, rhs):
+    if lhs is None or rhs is None:
+        raise StatsError("dimensional_check requires lhs and rhs")
+    d_lhs, _ = _parse_unit_expr(lhs)
+    d_rhs, _ = _parse_unit_expr(rhs)
+    compatible = d_lhs == d_rhs
+    out = {"result": compatible, "compatible": compatible,
+           "lhs": lhs, "rhs": rhs,
+           "lhs_dimension": _dim_dict(d_lhs),
+           "rhs_dimension": _dim_dict(d_rhs),
+           "lhs_canonical_si_unit": _canonical_si(d_lhs),
+           "rhs_canonical_si_unit": _canonical_si(d_rhs),
+           "dimension_name": _DIMENSION_NAMES.get(d_lhs)
+           if compatible else None}
+    verdict = "compatible" if compatible else "INCOMPATIBLE"
+    return _out(out, f"{lhs} [{_canonical_si(d_lhs)}] vs "
+                     f"{rhs} [{_canonical_si(d_rhs)}]: {verdict}")
+
+
+def _quantity_arg(q, name):
+    if not isinstance(q, dict) or "value" not in q or "unit" not in q:
+        raise StatsError(
+            f'{name} must be {{"value": number, "unit": "m/s"}}')
+    value = num(q["value"], f"{name}.value")
+    dim, factor = _parse_unit_expr(q["unit"])
+    return value, q["unit"], dim, factor
+
+
+def _quantity(operation, a, b, exponent, to_unit, digits, rounding):
+    if operation not in ("add", "sub", "mul", "div", "pow", "sqrt",
+                         "compare"):
+        raise StatsError(
+            "quantity operation must be add|sub|mul|div|pow|sqrt|compare")
+    if a is None:
+        raise StatsError("quantity requires a={value, unit}")
+    va, ua, da, fa = _quantity_arg(a, "a")
+    si_a = va * fa
+    if operation in ("pow", "sqrt"):
+        exp = 0.5 if operation == "sqrt" else num(exponent, "exponent")
+        if exp == int(exp):
+            exp = int(exp)
+            dim = tuple(x * exp for x in da)
+        else:
+            if any(x * exp != int(x * exp) for x in da):
+                raise StatsError(
+                    "fractional power would give fractional dimensions")
+            dim = tuple(int(x * exp) for x in da)
+        if si_a < 0 and not float(exp).is_integer():
+            raise StatsError("fractional power of a negative quantity")
+        si_result = si_a ** exp
+        expr = f"({fmt(va, digits, rounding)} {ua})^{fmt(exp, digits, rounding)}"
+    else:
+        if b is None:
+            raise StatsError(f"quantity {operation} requires b={{value, unit}}")
+        vb, ub, db, fb = _quantity_arg(b, "b")
+        si_b = vb * fb
+        if operation in ("add", "sub", "compare"):
+            if da != db:
+                raise StatsError(
+                    f"dimension mismatch: {ua} is {_canonical_si(da)} "
+                    f"but {ub} is {_canonical_si(db)}")
+            dim = da
+            if operation == "compare":
+                rel = ("<" if si_a < si_b else
+                       ">" if si_a > si_b else "=")
+                out = {"result": rel, "a_si": si_a, "b_si": si_b,
+                       "dimension": _dim_dict(dim),
+                       "canonical_si_unit": _canonical_si(dim)}
+                return _out(out, f"{fmt(va, digits, rounding)} {ua} {rel} "
+                                 f"{fmt(vb, digits, rounding)} {ub}")
+            si_result = si_a + si_b if operation == "add" else si_a - si_b
+            sign = "+" if operation == "add" else "-"
+            expr = (f"{fmt(va, digits, rounding)} {ua} {sign} "
+                    f"{fmt(vb, digits, rounding)} {ub}")
+        elif operation == "mul":
+            dim = tuple(x + y for x, y in zip(da, db))
+            si_result = si_a * si_b
+            expr = (f"{fmt(va, digits, rounding)} {ua} * "
+                    f"{fmt(vb, digits, rounding)} {ub}")
+        else:  # div
+            if si_b == 0:
+                raise StatsError("division by a zero quantity")
+            dim = tuple(x - y for x, y in zip(da, db))
+            si_result = si_a / si_b
+            expr = (f"{fmt(va, digits, rounding)} {ua} / "
+                    f"{fmt(vb, digits, rounding)} {ub}")
+    if not math.isfinite(si_result):
+        raise StatsError("result is not finite")
+    if to_unit is not None:
+        d_to, f_to = _parse_unit_expr(to_unit)
+        if d_to != dim:
+            raise StatsError(
+                f"cannot express {_canonical_si(dim)} in {to_unit} "
+                f"({_canonical_si(d_to)})")
+        result, unit_out = si_result / f_to, to_unit
+    else:
+        result, unit_out = si_result, _canonical_si(dim)
+    out = {"result": result, "unit": unit_out, "si_value": si_result,
+           "canonical_si_unit": _canonical_si(dim),
+           "dimension": _dim_dict(dim),
+           "dimension_name": _DIMENSION_NAMES.get(dim)}
+    return _out(out, f"{expr} = {fmt(result, digits, rounding)} {unit_out}")

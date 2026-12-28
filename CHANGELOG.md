@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/);
 versioning is [SemVer](https://semver.org/).
 
+## [1.4.0] - 2026-12-27
+
+### Added
+- `batch` tool: chained calls in one request with `{"$ref": ...}`
+  substitution from earlier step results, so intermediates never pass
+  through the model. `on_error` stop/continue; dependents of a failed
+  step are skipped, never fed placeholders; 50-step cap, no nesting.
+- Dimensional analysis in `units`: `dimension`, `dimensional_check`,
+  and `quantity` ops parse compound unit expressions (`kg*m/s^2`,
+  `N`, `kWh`, `(m/s)^2`), report dimension vectors and canonical SI
+  units, do quantity arithmetic, and refuse mismatched dimensions.
+- Worked example in every tool's `tools/list` description, executed
+  by the test suite so examples cannot rot.
+- Symbolic depth: `apart`/`together`/`cancel`/`trigsimp`/`powsimp`,
+  `roots` with multiplicity, exact `summation`/`product`, and
+  `dsolve` for exact ODEs with optional initial conditions.
+
 ## [1.3.1] - 2026-12-26
 
 ### Fixed
