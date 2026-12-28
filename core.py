@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic math/statistics core. Stdlib only, no RNG/clock/network.
+"""Deterministic math/statistics core. Stdlib only, no unseeded RNG/clock/network.
 
 Every public function returns JSON-serialisable data plus, where useful,
 a `formatted` string agents copy verbatim. Rounding happens once, at
@@ -8,6 +8,7 @@ formatting, only when the caller asks.
 import ast
 import itertools
 import math
+import random
 import statistics
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP
 from fractions import Fraction
@@ -678,70 +679,205 @@ def _pearson(x, y):
     return sxy / math.sqrt(sxx * syy), sxy, sxx, syy
 
 
+def _kendall_tau_b(x, y):
+    n = len(x)
+    conc = disc = ties_x = ties_y = 0
+    tie_sizes_x, tie_sizes_y = {}, {}
+    for i in range(n):
+        for j in range(i + 1, n):
+            dx, dy = x[i] - x[j], y[i] - y[j]
+            if dx == 0:
+                ties_x += 1
+            if dy == 0:
+                ties_y += 1
+            if dx != 0 and dy != 0:
+                if (dx > 0) == (dy > 0):
+                    conc += 1
+                else:
+                    disc += 1
+    for values, sizes in ((x, tie_sizes_x), (y, tie_sizes_y)):
+        for value in values:
+            sizes[value] = sizes.get(value, 0) + 1
+    denom = math.sqrt(((n * (n - 1) / 2 - ties_x)
+                       * (n * (n - 1) / 2 - ties_y)))
+    if denom == 0:
+        raise StatsError("kendall undefined")
+    tau = (conc - disc) / denom
+
+    def tie_sums(sizes):
+        counts = [count for count in sizes.values() if count > 1]
+        return (sum(t * (t - 1) * (2 * t + 5) for t in counts),
+                sum(t * (t - 1) for t in counts),
+                sum(t * (t - 1) * (t - 2) for t in counts))
+
+    tx, tx2, tx3 = tie_sums(tie_sizes_x)
+    ty, ty2, ty3 = tie_sums(tie_sizes_y)
+    var_s = (n * (n - 1) * (2 * n + 5) - tx - ty) / 18
+    var_s += tx2 * ty2 / (2 * n * (n - 1))
+    if n > 2:
+        var_s += tx3 * ty3 / (9 * n * (n - 1) * (n - 2))
+    return tau, {"concordant": conc, "discordant": disc,
+                 "ties_x": ties_x, "ties_y": ties_y,
+                 "s_statistic": conc - disc, "s_variance": var_s}
+
+
+def _rank_correlation(method, x, y):
+    if method == "spearman":
+        return _pearson(_ranks(x), _ranks(y))[0]
+    if method == "kendall":
+        return _kendall_tau_b(x, y)[0]
+    raise StatsError("rank inference requires spearman|kendall")
+
+
+def _inference_seed(seed):
+    value = num(seed, "seed")
+    if value != int(value) or not 0 <= value <= 2 ** 32 - 1:
+        raise StatsError("seed must be an integer in [0, 2^32-1]")
+    return int(value)
+
+
+def _permutation_correlation(method, x, y, observed, permutations, seed):
+    count = num(permutations, "permutations")
+    if count != int(count) or not 1 <= count <= 20_000:
+        raise StatsError("permutations must be an integer in [1,20000]")
+    count = int(count)
+    seed = _inference_seed(seed)
+    n = len(x)
+    exact = n <= 8
+    total = math.factorial(n) if exact else count
+    work = (n * (n - 1) // 2 if method == "kendall" else n) * total
+    if work > 5_000_000:
+        raise StatsError("permutation work limit exceeded; reduce permutations")
+    extreme = 0
+    if exact:
+        candidates = itertools.permutations(y)
+        for candidate in candidates:
+            value = _rank_correlation(method, x, candidate)
+            extreme += abs(value) >= abs(observed) - 1e-12
+        return extreme / total, "exact two-sided permutation"
+    rng = random.Random(seed)
+    candidate = list(y)
+    for _ in range(count):
+        rng.shuffle(candidate)
+        value = _rank_correlation(method, x, candidate)
+        extreme += abs(value) >= abs(observed) - 1e-12
+    return (extreme + 1) / (count + 1), "Monte Carlo two-sided permutation (plus-one correction)"
+
+
+def _percentile(sorted_values, probability):
+    position = (len(sorted_values) - 1) * probability
+    lower = int(position)
+    upper = min(lower + 1, len(sorted_values) - 1)
+    fraction = position - lower
+    return sorted_values[lower] * (1 - fraction) + sorted_values[upper] * fraction
+
+
+def _bootstrap_rank_ci(method, x, y, confidence, samples, seed):
+    count = num(samples, "bootstrap_samples")
+    if count != int(count) or not 100 <= count <= 20_000:
+        raise StatsError("bootstrap_samples must be an integer in [100,20000]")
+    count = int(count)
+    seed = _inference_seed(seed)
+    n = len(x)
+    work = (n * (n - 1) // 2 if method == "kendall" else n) * count
+    if work > 5_000_000:
+        raise StatsError("bootstrap work limit exceeded; reduce bootstrap_samples")
+    rng = random.Random(seed)
+    values = []
+    for _ in range(count):
+        indices = [rng.randrange(n) for _ in range(n)]
+        try:
+            values.append(_rank_correlation(
+                method, [x[i] for i in indices], [y[i] for i in indices]))
+        except StatsError:  # a resample can have a constant rank vector
+            continue
+    if len(values) < max(100, int(count * 0.8)):
+        raise StatsError("too few valid bootstrap correlation resamples")
+    values.sort()
+    tail = (1 - confidence) / 2
+    return [_percentile(values, tail), _percentile(values, 1 - tail)], len(values)
+
+
+def _adjust_pvalues(values, method):
+    """Return Holm or BH adjusted p-values, preserving input order."""
+    if method in ("bh", "benjamini-hochberg"):
+        method = "benjamini_hochberg"
+    if method not in ("holm", "benjamini_hochberg"):
+        raise StatsError("adjustment must be holm|benjamini_hochberg")
+    ordered = sorted(enumerate(values), key=lambda item: item[1])
+    n = len(values)
+    sorted_adjusted = [0.0] * n
+    if method == "holm":
+        carry = 0.0
+        for i, (_, p) in enumerate(ordered):
+            carry = max(carry, (n - i) * p)
+            sorted_adjusted[i] = min(1.0, carry)
+    else:
+        carry = 1.0
+        for i in range(n - 1, -1, -1):
+            carry = min(carry, ordered[i][1] * n / (i + 1))
+            sorted_adjusted[i] = min(1.0, carry)
+    adjusted = [0.0] * n
+    for (original, _), value in zip(ordered, sorted_adjusted):
+        adjusted[original] = value
+    return adjusted
+
+
 def correlation(x, y, method="pearson", digits=None, rounding="half_even",
-                confidence=0.95):
+                confidence=0.95, p_method="asymptotic", ci_method="fisher",
+                bootstrap_samples=1000, permutations=999, seed=0):
+    """Pearson, Spearman or Kendall correlation.
+
+    Rank methods accept asymptotic or permutation p-values and Fisher-z or
+    paired percentile-bootstrap intervals. Permutations are exact through
+    eight pairs, then seeded Monte Carlo; work limits are enforced.
+    """
     x, y = pair(x, y)
     n = len(x)
     conf = num(confidence, "confidence")
     if not 0 < conf < 1:
         raise StatsError("confidence in (0,1)")
+    if method in ("spearman", "kendall"):
+        if p_method not in ("asymptotic", "permutation"):
+            raise StatsError("p_method must be asymptotic|permutation")
+        if ci_method not in ("fisher", "bootstrap"):
+            raise StatsError("ci_method must be fisher|bootstrap")
+        if ci_method == "bootstrap" and n <= 3:
+            raise StatsError("bootstrap correlation CI needs at least 4 pairs")
     if method == "pearson":
         r, sxy, _, _ = _pearson(x, y)
         extra = {"covariance_sample": sxy / (n - 1) if n > 1 else None,
                  "covariance_population": sxy / n}
     elif method == "spearman":
         r, _, _, _ = _pearson(_ranks(x), _ranks(y))
-        extra = {"p_method": "two-sided t approximation on ranked data"}
+        extra = {}
         if n > 2:
-            if abs(r) == 1:
-                p = 0.0
-                t = None
+            if p_method == "permutation":
+                p, p_note = _permutation_correlation(
+                    method, x, y, r, permutations, seed)
+                extra.update({"p_value": p, "p_method": p_note})
             else:
-                t = r * math.sqrt((n - 2) / (1 - r * r))
-                p = 2 * (1 - distribution("t", "cdf", abs(t), df=n - 2)["result"])
-            extra.update({"t": t, "p_value": p})
+                t = (None if abs(r) == 1 else
+                     r * math.sqrt((n - 2) / (1 - r * r)))
+                p = (0.0 if t is None else
+                     2 * (1 - distribution("t", "cdf", abs(t), df=n - 2)["result"]))
+                extra.update({"t": t, "p_value": p,
+                              "p_method": "two-sided t approximation on ranked data"})
     elif method == "kendall":
-        conc = disc = ties_x = ties_y = 0
-        tie_sizes_x, tie_sizes_y = {}, {}
-        for i in range(n):
-            for j in range(i + 1, n):
-                dx, dy = x[i] - x[j], y[i] - y[j]
-                if dx == 0:
-                    ties_x += 1
-                if dy == 0:
-                    ties_y += 1
-                if dx == 0 and dy == 0:
-                    continue
-                if dx != 0 and dy != 0 and (dx > 0) == (dy > 0):
-                    conc += 1
-                elif dx != 0 and dy != 0:
-                    disc += 1
-        for values, sizes in ((x, tie_sizes_x), (y, tie_sizes_y)):
-            for value in values:
-                sizes[value] = sizes.get(value, 0) + 1
-        denom = math.sqrt(((n * (n - 1) / 2 - ties_x)
-                           * (n * (n - 1) / 2 - ties_y)))
-        if denom == 0:
-            raise StatsError("kendall undefined")
-        r = (conc - disc) / denom
-        def tie_sums(sizes):
-            counts = [count for count in sizes.values() if count > 1]
-            return (sum(t * (t - 1) * (2 * t + 5) for t in counts),
-                    sum(t * (t - 1) for t in counts),
-                    sum(t * (t - 1) * (t - 2) for t in counts))
-        tx, tx2, tx3 = tie_sums(tie_sizes_x)
-        ty, ty2, ty3 = tie_sums(tie_sizes_y)
-        var_s = (n * (n - 1) * (2 * n + 5) - tx - ty) / 18
-        if n > 1:
-            var_s += tx2 * ty2 / (2 * n * (n - 1))
+        r, extra = _kendall_tau_b(x, y)
         if n > 2:
-            var_s += tx3 * ty3 / (9 * n * (n - 1) * (n - 2))
-        p = (2 * (1 - _ND.cdf(abs((conc - disc) / math.sqrt(var_s))))
-             if var_s > 0 else (0.0 if conc != disc else 1.0))
-        extra = {"concordant": conc, "discordant": disc,
-                 "ties_x": ties_x, "ties_y": ties_y,
-                 "p_value": p,
-                 "p_method": "two-sided normal approximation with tie-corrected Kendall S variance"}
+            if p_method == "permutation":
+                p, p_note = _permutation_correlation(
+                    method, x, y, r, permutations, seed)
+                extra.update({"p_value": p, "p_method": p_note})
+            else:
+                variance = extra["s_variance"]
+                p = (2 * (1 - _ND.cdf(abs(extra["s_statistic"]
+                                          / math.sqrt(variance))))
+                     if variance > 0 else
+                     (0.0 if extra["s_statistic"] != 0 else 1.0))
+                extra.update({"p_value": p,
+                              "p_method": "two-sided normal approximation with tie-corrected Kendall S variance"})
     else:
         raise StatsError("method must be pearson|spearman|kendall")
     out = {"result": r, "method": method, "n": n, "r_squared": r * r, **extra}
@@ -751,7 +887,13 @@ def correlation(x, y, method="pearson", digits=None, rounding="half_even",
         out["p_value"] = 2 * (1 - distribution("t", "cdf", abs(t), df=n - 2)["result"])
     if method in ("spearman", "kendall") and n > 3:
         out["confidence"] = conf
-        if abs(r) == 1:
+        if ci_method == "bootstrap":
+            ci, used = _bootstrap_rank_ci(
+                method, x, y, conf, bootstrap_samples, seed)
+            out["ci"] = ci
+            out["ci_method"] = "paired percentile bootstrap"
+            out["bootstrap_samples"] = used
+        elif abs(r) == 1:
             out["ci"] = None
             out["ci_method"] = "Fisher z approximation undefined at |r|=1"
         else:
@@ -790,8 +932,8 @@ def _invert_float(A):
 
 
 def regression(x=None, y=None, X=None, degree=1, predict=None,
-               digits=None, rounding="half_even"):
-    """OLS: simple (x,y), polynomial (degree>1), or multiple (X rows, y)."""
+               digits=None, rounding="half_even", robust=False):
+    """OLS: simple, polynomial or multiple; optional HC3 robust inference."""
     y = nums(y, "y", 3)
     if X is not None:
         if not isinstance(X, list) or len(X) != len(y):
@@ -812,6 +954,8 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
     n, k = len(y), len(design[0])
     if n <= k:
         raise StatsError("need more observations than parameters")
+    if not isinstance(robust, bool):
+        raise StatsError("robust must be a boolean")
     XtX = [[sum(design[r][i] * design[r][j] for r in range(n))
             for j in range(k)] for i in range(k)]
     Xty = [sum(design[r][i] * y[r] for r in range(n)) for i in range(k)]
@@ -833,6 +977,30 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
            "adj_r_squared": 1 - (1 - r2) * (n - 1) / dof,
            "residual_std_error": math.sqrt(s2), "n": n, "df": dof,
            "fitted": fitted, "residuals": resid}
+    if robust:
+        meat = [[0.0] * k for _ in range(k)]
+        for row, error in zip(design, resid):
+            leverage = sum(row[i] * inv[i][j] * row[j]
+                           for i in range(k) for j in range(k))
+            if 1 - leverage <= 1e-10:
+                raise StatsError("HC3 covariance undefined at leverage 1")
+            weight = (error / (1 - leverage)) ** 2
+            for i in range(k):
+                for j in range(k):
+                    meat[i][j] += weight * row[i] * row[j]
+        temp = [[sum(inv[i][m] * meat[m][j] for m in range(k))
+                 for j in range(k)] for i in range(k)]
+        cov = [[sum(temp[i][m] * inv[m][j] for m in range(k))
+                for j in range(k)] for i in range(k)]
+        robust_se = [math.sqrt(max(0.0, cov[i][i])) for i in range(k)]
+        robust_t = [beta[i] / robust_se[i] if robust_se[i] else None
+                    for i in range(k)]
+        robust_p = [_t_p(value, dof, "two-sided")
+                    if value is not None else None for value in robust_t]
+        out.update({"robust_std_errors": robust_se,
+                    "robust_t_values": robust_t,
+                    "robust_p_values": robust_p,
+                    "robust_method": "HC3 sandwich covariance; t reference with residual df"})
     if predict is not None:
         if X is not None:
             prow = [1.0] + nums(predict, "predict")
@@ -856,8 +1024,13 @@ def regression(x=None, y=None, X=None, degree=1, predict=None,
     return out
 
 
-def logistic_regression(x, y, predict=None, digits=None, rounding="half_even"):
+def logistic_regression(x, y, predict=None, digits=None, rounding="half_even",
+                        confidence=0.95):
+    """Fit one-feature logistic regression and return Wald coefficient CIs."""
     x, y = pair(x, y, 4)
+    confidence = num(confidence, "confidence")
+    if not 0 < confidence < 1:
+        raise StatsError("confidence in (0,1)")
     if set(y) - {0.0, 1.0}:
         raise StatsError("y must be 0/1")
     b0 = b1 = 0.0
@@ -879,7 +1052,37 @@ def logistic_regression(x, y, predict=None, digits=None, rounding="half_even"):
         b0, b1 = b0 + d0, b1 + d1
         if abs(d0) + abs(d1) < 1e-12:
             break
-    out = {"intercept": b0, "slope": b1, "odds_ratio_per_unit": math.exp(b1)}
+    h00 = h01 = h11 = 0.0
+    for xi in x:
+        eta = b0 + b1 * xi
+        p = (1 / (1 + math.exp(-eta)) if abs(eta) < 500
+             else float(eta > 0))
+        weight = p * (1 - p)
+        h00 += weight
+        h01 += weight * xi
+        h11 += weight * xi * xi
+    det = h00 * h11 - h01 * h01
+    if det <= 1e-14:
+        raise StatsError("logistic covariance singular (separation?)")
+    se0, se1 = math.sqrt(h11 / det), math.sqrt(h00 / det)
+    z0, z1 = b0 / se0, b1 / se1
+    p0, p1 = 2 * (1 - _ND.cdf(abs(z0))), 2 * (1 - _ND.cdf(abs(z1)))
+    zcrit = _ND.inv_cdf(1 - (1 - confidence) / 2)
+    ci0 = [b0 - zcrit * se0, b0 + zcrit * se0]
+    ci1 = [b1 - zcrit * se1, b1 + zcrit * se1]
+    try:
+        odds_ratio = math.exp(b1)
+        odds_ratio_ci = [math.exp(ci1[0]), math.exp(ci1[1])]
+    except OverflowError:
+        raise StatsError("logistic odds ratio overflow") from None
+    out = {"intercept": b0, "slope": b1,
+           "odds_ratio_per_unit": odds_ratio,
+           "standard_errors": {"intercept": se0, "slope": se1},
+           "z_values": {"intercept": z0, "slope": z1},
+           "p_values": {"intercept": p0, "slope": p1},
+           "coefficient_ci": {"intercept": ci0, "slope": ci1},
+           "odds_ratio_ci": odds_ratio_ci,
+           "confidence": confidence, "inference_method": "Wald normal approximation"}
     if predict is not None:
         pv = num(predict, "predict")
         out["prediction_probability"] = 1 / (1 + math.exp(-(b0 + b1 * pv)))
@@ -898,6 +1101,81 @@ def _t_p(t, df, alternative):
 def _check_alt(alternative):
     if alternative not in ("two-sided", "less", "greater"):
         raise StatsError("alternative must be two-sided|less|greater")
+
+
+def _group_posthoc_adjust(method):
+    if method in ("bh", "benjamini-hochberg"):
+        return "benjamini_hochberg"
+    if method not in ("holm", "benjamini_hochberg"):
+        raise StatsError("posthoc must be holm|benjamini_hochberg")
+    return method
+
+
+def _posthoc_rows(raw, adjustment, alpha):
+    adjusted = _adjust_pvalues([row["p_value"] for row in raw], adjustment)
+    for row, value in zip(raw, adjusted):
+        row["adjusted_p_value"] = value
+        row["significant"] = value < alpha
+    return raw
+
+
+def _kruskal_posthoc(groups, adjustment, alpha):
+    pooled = [value for group in groups for value in group]
+    ranks = _ranks(pooled)
+    means, offset = [], 0
+    for group in groups:
+        means.append(statistics.fmean(ranks[offset:offset + len(group)]))
+        offset += len(group)
+    n = len(pooled)
+    tie_sum = 0
+    counts = {}
+    for value in pooled:
+        counts[value] = counts.get(value, 0) + 1
+    tie_sum = sum(size ** 3 - size for size in counts.values() if size > 1)
+    rank_variance = (n * (n + 1) / 12
+                     - tie_sum / (12 * (n - 1)))
+    raw = []
+    for i in range(len(groups)):
+        for j in range(i + 1, len(groups)):
+            se = math.sqrt(rank_variance *
+                           (1 / len(groups[i]) + 1 / len(groups[j])))
+            z = (means[i] - means[j]) / se
+            p = 2 * (1 - _ND.cdf(abs(z)))
+            raw.append({"group1": i, "group2": j,
+                        "mean_rank_difference": means[i] - means[j],
+                        "z": z, "p_value": p,
+                        "method": "Dunn normal approximation with tie correction"})
+    return _posthoc_rows(raw, adjustment, alpha)
+
+
+def _friedman_pair(a, b):
+    diffs = [left - right for left, right in zip(a, b) if left != right]
+    n = len(diffs)
+    if n == 0:
+        return {"n_nonzero": 0, "w_positive": 0.0, "p_value": 1.0,
+                "method": "all paired differences zero"}
+    ranks = _ranks([abs(value) for value in diffs])
+    w_positive = sum(rank for rank, value in zip(ranks, diffs) if value > 0)
+    if (1 << n) <= _MAX_EXACT_PERMUTATIONS:
+        p = _wilcoxon_exact(ranks, w_positive)
+        method = "exact Wilcoxon sign permutation"
+    else:
+        total_rank = sum(ranks)
+        variance = sum(rank * rank for rank in ranks) / 4
+        z = (w_positive - total_rank / 2) / math.sqrt(variance)
+        p = 2 * (1 - _ND.cdf(abs(z)))
+        method = "normal approximation with tied-rank variance"
+    return {"n_nonzero": n, "w_positive": w_positive, "p_value": p,
+            "method": method}
+
+
+def _friedman_posthoc(groups, adjustment, alpha):
+    raw = []
+    for i in range(len(groups)):
+        for j in range(i + 1, len(groups)):
+            result = _friedman_pair(groups[i], groups[j])
+            raw.append({"group1": i, "group2": j, **result})
+    return _posthoc_rows(raw, adjustment, alpha)
 
 
 _MAX_EXACT_PERMUTATIONS = 100_000
@@ -967,7 +1245,13 @@ def hypothesis(test, x=None, y=None, mu0=0.0, p0=None, successes=None,
                trials=None, successes2=None, trials2=None, observed=None,
                expected=None, table=None, groups=None, confidence=0.95,
                alternative="two-sided", method="auto", digits=None,
-               rounding="half_even"):
+               rounding="half_even", posthoc="holm"):
+    """Run parametric, rank-based and nonparametric tests.
+
+    Kruskal-Wallis compares independent groups with Dunn post-hoc contrasts;
+    Friedman compares paired groups with pairwise Wilcoxon contrasts. Those
+    post-hoc p-values are adjusted using Holm or Benjamini-Hochberg.
+    """
     _check_alt(alternative)
     conf = num(confidence, "confidence")
     if not 0 < conf < 1:
@@ -1136,6 +1420,78 @@ def hypothesis(test, x=None, y=None, mu0=0.0, p0=None, successes=None,
         p = 1 - distribution("chi_square", "cdf", chi2, df=df)["result"]
         cramers = math.sqrt(chi2 / (total * min(len(rows) - 1, cols - 1)))
         return done("chi_square", chi2, p, {"df": df, "cramers_v": cramers})
+    if test == "kruskal_wallis":
+        if not isinstance(groups, list) or len(groups) < 3:
+            raise StatsError("Kruskal-Wallis requires at least 3 groups")
+        gs = [nums(group, f"groups[{i}]", 1)
+              for i, group in enumerate(groups)]
+        adjustment = _group_posthoc_adjust(posthoc)
+        pooled = [value for group in gs for value in group]
+        ranks = _ranks(pooled)
+        n = len(pooled)
+        rank_sums, offset = [], 0
+        for group in gs:
+            rank_sums.append(sum(ranks[offset:offset + len(group)]))
+            offset += len(group)
+        h = (12 / (n * (n + 1))
+             * sum(rank_sum ** 2 / len(group)
+                   for rank_sum, group in zip(rank_sums, gs))
+             - 3 * (n + 1))
+        counts = {}
+        for value in pooled:
+            counts[value] = counts.get(value, 0) + 1
+        tie_sum = sum(size ** 3 - size for size in counts.values()
+                      if size > 1)
+        tie_correction = 1 - tie_sum / (n ** 3 - n)
+        if tie_correction <= 0:
+            raise StatsError("Kruskal-Wallis undefined when all observations tie")
+        h = max(0.0, h / tie_correction)
+        df = len(gs) - 1
+        p = distribution("chi_square", "sf", h, df=df)["result"]
+        comparisons = _kruskal_posthoc(gs, adjustment, alpha)
+        return done("H", h, p, {
+            "df": df, "group_sizes": [len(group) for group in gs],
+            "tie_correction": tie_correction,
+            "epsilon_squared": (max(0.0, (h - len(gs) + 1)
+                                    / (n - len(gs)))
+                                if n > len(gs) else None),
+            "posthoc_adjustment": adjustment, "posthoc": comparisons,
+            "method": "Kruskal-Wallis rank-sum test with tie correction"})
+    if test == "friedman":
+        if not isinstance(groups, list) or len(groups) < 3:
+            raise StatsError("Friedman requires at least 3 paired groups")
+        gs = [nums(group, f"groups[{i}]", 2)
+              for i, group in enumerate(groups)]
+        if len({len(group) for group in gs}) != 1:
+            raise StatsError("Friedman groups must have equal lengths")
+        adjustment = _group_posthoc_adjust(posthoc)
+        k, n = len(gs), len(gs[0])
+        rank_sums = [0.0] * k
+        tie_sum = 0
+        for subject in range(n):
+            ranks = _ranks([group[subject] for group in gs])
+            for treatment, rank in enumerate(ranks):
+                rank_sums[treatment] += rank
+            counts = {}
+            for group in gs:
+                value = group[subject]
+                counts[value] = counts.get(value, 0) + 1
+            tie_sum += sum(size ** 3 - size for size in counts.values()
+                           if size > 1)
+        tie_correction = 1 - tie_sum / (n * k * (k ** 2 - 1))
+        if tie_correction <= 0:
+            raise StatsError("Friedman statistic undefined when all within-subject values tie")
+        q = (12 / (n * k * (k + 1)) * sum(v * v for v in rank_sums)
+             - 3 * n * (k + 1)) / tie_correction
+        q = max(0.0, q)
+        df = k - 1
+        p = distribution("chi_square", "sf", q, df=df)["result"]
+        comparisons = _friedman_posthoc(gs, adjustment, alpha)
+        return done("chi_square", q, p, {
+            "df": df, "subjects": n, "conditions": k,
+            "rank_sums": rank_sums, "tie_correction": tie_correction,
+            "posthoc_adjustment": adjustment, "posthoc": comparisons,
+            "method": "Friedman rank test with within-subject tie correction"})
     if test == "anova_oneway":
         if not isinstance(groups, list) or len(groups) < 2:
             raise StatsError("groups >= 2")

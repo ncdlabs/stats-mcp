@@ -182,6 +182,42 @@ class CorrelationRegression(unittest.TestCase):
             core.correlation([1, 2, 3, 4], [1, 2, 3, 4], "spearman",
                              confidence=1)
 
+    def test_permutation_and_bootstrap_rank_inference(self):
+        exact = core.correlation([1, 2, 3], [1, 2, 3], "spearman",
+                                 p_method="permutation")
+        self.assertAlmostEqual(exact["p_value"], 1 / 3)
+        self.assertEqual(exact["p_method"], "exact two-sided permutation")
+        values = [1, 3, 2, 4, 6, 5, 7, 9, 8, 10]
+        mc1 = core.correlation(list(range(10)), values, "kendall",
+                               p_method="permutation", permutations=200,
+                               seed=17)
+        mc2 = core.correlation(list(range(10)), values, "kendall",
+                               p_method="permutation", permutations=200,
+                               seed=17)
+        self.assertEqual(mc1["p_value"], mc2["p_value"])
+        self.assertIn("Monte Carlo", mc1["p_method"])
+        x = list(range(12))
+        y = [1, 3, 2, 5, 4, 7, 6, 8, 10, 9, 11, 12]
+        boot = core.correlation(x, y, "spearman", ci_method="bootstrap",
+                                bootstrap_samples=300, seed=9)
+        repeat = core.correlation(x, y, "spearman", ci_method="bootstrap",
+                                  bootstrap_samples=300, seed=9)
+        self.assertEqual(boot["ci"], repeat["ci"])
+        self.assertLess(boot["ci"][0], boot["result"])
+        self.assertGreater(boot["ci"][1], boot["result"])
+        with self.assertRaises(core.StatsError):
+            core.correlation(list(range(101)), list(range(101)), "kendall",
+                             ci_method="bootstrap")
+        with self.assertRaises(core.StatsError):
+            core.correlation([1, 2, 3], [1, 3, 2], "spearman",
+                             p_method="permutation", seed=-1)
+        with self.assertRaises(core.StatsError):
+            core.correlation(list(range(12)), list(range(12)), "spearman",
+                             ci_method="bootstrap", bootstrap_samples=10)
+        with self.assertRaises(core.StatsError):
+            core.correlation([1, 2, 3], [1, 3, 2], "spearman",
+                             ci_method="bootstrap")
+
     def test_regression(self):
         r = core.regression(x=[0, 1, 2, 3], y=[1, 3, 5, 7])
         self.assertAlmostEqual(r["coefficients"][0], 1)
@@ -194,11 +230,38 @@ class CorrelationRegression(unittest.TestCase):
         r3 = core.regression(x=[0, 1, 2, 3, 4], y=[0, 1, 4, 9, 16], degree=2)
         self.assertAlmostEqual(r3["coefficients"][2], 1, places=9)
 
+    def test_hc3_robust_standard_errors(self):
+        x, y = [0, 1, 2, 3, 4, 5], [0, 1.1, 1.9, 3.2, 3.8, 8]
+        classic = core.regression(x=x, y=y)
+        robust = core.regression(x=x, y=y, robust=True)
+        self.assertIn("HC3", robust["robust_method"])
+        self.assertEqual(len(robust["robust_std_errors"]), 2)
+        self.assertAlmostEqual(robust["robust_std_errors"][0],
+                               0.8501575038531661)
+        self.assertAlmostEqual(robust["robust_std_errors"][1],
+                               0.49685383447424986)
+        self.assertNotAlmostEqual(robust["robust_std_errors"][1],
+                                  classic["std_errors"][1])
+        json.dumps(robust, allow_nan=False)
+        with self.assertRaises(core.StatsError):
+            core.regression(x=x, y=y, robust=1)
+
     def test_logistic(self):
         r = core.logistic_regression([-2, -1, 0, 1, 2, -3, 3, 0.5, 2.5, -0.5],
                                      [0, 0, 0, 1, 1, 0, 1, 0, 0, 1], predict=2)
         self.assertGreater(r["slope"], 0)
         self.assertGreater(r["prediction_probability"], 0.5)
+        self.assertEqual(r["inference_method"], "Wald normal approximation")
+        self.assertAlmostEqual(r["standard_errors"]["slope"],
+                               0.4894102191059883)
+        self.assertLess(r["coefficient_ci"]["slope"][0], r["slope"])
+        self.assertGreater(r["coefficient_ci"]["slope"][1], r["slope"])
+        self.assertLess(r["odds_ratio_ci"][0], r["odds_ratio_per_unit"])
+        self.assertGreater(r["odds_ratio_ci"][1], r["odds_ratio_per_unit"])
+        json.dumps(r, allow_nan=False)
+        with self.assertRaises(core.StatsError):
+            core.logistic_regression([-2, -1, 0, 1], [0, 0, 1, 1],
+                                     confidence=1)
 
 
 class Hypothesis(unittest.TestCase):
@@ -246,6 +309,47 @@ class Hypothesis(unittest.TestCase):
         with self.assertRaises(core.StatsError):
             core.hypothesis("mann_whitney", x=large_x, y=large_y,
                             method="exact")
+
+    def test_kruskal_wallis_and_dunn_posthoc(self):
+        result = core.hypothesis(
+            "kruskal_wallis", groups=[[1, 2, 3], [6, 5, 4], [8, 9, 7]])
+        self.assertAlmostEqual(result["H"], 7.2)
+        self.assertAlmostEqual(result["p_value"], 0.02732372244729257)
+        self.assertEqual(result["posthoc_adjustment"], "holm")
+        self.assertEqual(len(result["posthoc"]), 3)
+        self.assertEqual(result["posthoc"], core.hypothesis(
+            "kruskal_wallis", groups=[[1, 2, 3], [6, 5, 4], [8, 9, 7]],
+            posthoc="holm")["posthoc"])
+        bh = core.hypothesis(
+            "kruskal_wallis", groups=[[1, 2, 3], [6, 5, 4], [8, 9, 7]],
+            posthoc="bh")
+        self.assertEqual(bh["posthoc_adjustment"], "benjamini_hochberg")
+        tied = core.hypothesis("kruskal_wallis",
+                               groups=[[1, 1, 2], [1, 2, 2], [2, 3, 3]])
+        self.assertLess(tied["tie_correction"], 1)
+        self.assertAlmostEqual(result["posthoc"][1]["adjusted_p_value"],
+                               0.02187107427460666)
+        with self.assertRaises(core.StatsError):
+            core.hypothesis("kruskal_wallis", groups=[[1], [1], [1]])
+        with self.assertRaises(core.StatsError):
+            core.hypothesis("kruskal_wallis", groups=[[1], [2], [3]],
+                            posthoc="nope")
+
+    def test_friedman_and_paired_posthoc(self):
+        result = core.hypothesis(
+            "friedman", groups=[[1, 2, 3, 4], [2, 3, 4, 5], [3, 4, 5, 6]])
+        self.assertAlmostEqual(result["chi_square"], 8)
+        self.assertAlmostEqual(result["p_value"], 0.01831563888873418)
+        self.assertEqual(result["subjects"], 4)
+        self.assertEqual(result["posthoc"][0]["p_value"], 0.125)
+        self.assertAlmostEqual(result["posthoc"][0]["adjusted_p_value"], 0.375)
+        tied = core.hypothesis("friedman",
+                               groups=[[1, 1, 2], [1, 2, 2], [2, 3, 3]])
+        self.assertLess(tied["tie_correction"], 1)
+        with self.assertRaises(core.StatsError):
+            core.hypothesis("friedman", groups=[[1, 2], [1], [2, 3]])
+        with self.assertRaises(core.StatsError):
+            core.hypothesis("friedman", groups=[[1, 1], [1, 1], [1, 1]])
 
     def test_median_and_variance_intervals(self):
         median = core.hypothesis("median_ci", x=list(range(1, 11)))
