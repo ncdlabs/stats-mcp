@@ -107,9 +107,9 @@ _33 tools. This table is generated from the `TOOLS` registry in `server.py` by `
 | `percent_ratio` | Percent of/change, percentage points, apply-percent, ratio simplify/scale, proportion solve, rates, markup/margin, weighted average |
 | `describe` | n, sum, mean, median, mode, quartiles/IQR, percentiles, variance/SD (population + sample), MAD, skewness, kurtosis, trimmed/geometric/harmonic means, CV, SEM, z-scores, IQR outliers |
 | `distribution` | Normal, binomial, Poisson, exponential, uniform, beta, gamma, chi-square, Student t, F — pdf/pmf, cdf, sf, quantile, mean, variance |
-| `correlation` | Pearson, Spearman, Kendall tau-b, covariance; asymptotic or permutation p-values and Fisher-z or seeded percentile-bootstrap CIs for rank correlations |
-| `regression` | OLS simple/polynomial/multiple: classical and optional HC3 robust SE, t/p, R²/adj-R², residuals, prediction + prediction intervals |
-| `logistic_regression` | One-feature logistic regression (Newton) with Wald coefficient and odds-ratio confidence intervals |
+| `correlation` | Pearson, Spearman, Kendall tau-b, covariance; asymptotic or exact/seeded permutation p-values and Fisher-z, percentile-bootstrap, or BCa CIs for rank correlations |
+| `regression` | OLS simple/polynomial/multiple: classical and optional HC3 robust SE, scaled-design condition estimate, leverage, studentized residuals, Cook's distance, t/p, R²/adj-R² and prediction intervals |
+| `logistic_regression` | One-feature logistic regression with line-searched Newton fitting, convergence/separation diagnostics, and Wald or profile-likelihood coefficient and odds-ratio CIs |
 | `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Kruskal–Wallis and Friedman with Dunn/Wilcoxon post-hoc comparisons adjusted by Holm/BH, Mann–Whitney, Wilcoxon, CIs and effect sizes |
 | `power_analysis` | Normal-approximation power or required sample size for one/two-sample mean, paired mean, and one/two-proportion tests |
 | `survival` | Kaplan-Meier survival curves and median with log-log Greenwood CIs, log-rank test, binary-group Cox hazard ratio |
@@ -147,11 +147,21 @@ variance/SD use n−1 and are labelled; small-sample Mann–Whitney and
 Wilcoxon use exact permutations when within the cap, otherwise a labelled
 normal approximation. Rank-correlation permutation tests enumerate all
 orders through n=8, then use seeded Monte Carlo with a plus-one correction;
-bootstrap CIs are seeded percentile intervals. Kruskal–Wallis post-hoc tests
-use Dunn's rank comparison; Friedman post-hoc tests use paired Wilcoxon,
-with all pairwise p-values adjusted by Holm or Benjamini–Hochberg. Linear
-HC3 tests use a t reference with residual degrees of freedom; logistic
-coefficient and odds-ratio intervals use a Wald normal approximation.
+results report resample count, seed, work units, and the work limit. Bootstrap
+CIs report requested, valid, and invalid resample counts and support percentile
+or BCa via `ci_method`; resampling is capped at five million work units.
+Inputs must be finite; missing/non-finite values are rejected. Constant inputs,
+insufficient samples, all-tied ranks, and singular designs return explicit
+errors. Spearman uses midranks for ties; Kendall uses tau-b and tie-corrected
+asymptotic variance. Logistic `ci_method="profile"` computes profile
+likelihood intervals for both coefficients; Wald remains the default. OLS
+reports a column-scaled infinity-norm condition estimate and per-row leverage,
+studentized residual, and Cook's distance diagnostics. Kruskal–Wallis post-hoc
+tests use Dunn's rank comparison; Friedman post-hoc tests use paired Wilcoxon,
+with all pairwise p-values adjusted by Holm or Benjamini–Hochberg. Linear HC3
+tests use a t reference with residual degrees of freedom. Logistic Wald
+intervals use a normal approximation; profile intervals use a likelihood-ratio
+cutoff from a chi-square distribution with one degree of freedom.
 Every approximation is labelled in the result.
 
 ## Examples
@@ -254,7 +264,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 525 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 528 known-value tests
 ```
 
 Tests pin special functions and statistics against independently

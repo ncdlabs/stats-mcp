@@ -93,11 +93,11 @@ TOOLS = {
     "distribution": (core.distribution, "normal/binomial/poisson/exponential/"
                      "uniform/beta/gamma/chi_square/t/f pdf|cdf|sf|quantile|mean|variance"),
     "correlation": (core.correlation,
-                    "Pearson/Spearman/Kendall correlation; rank permutation p-values and bootstrap CIs"),
+                    "Pearson/Spearman/Kendall; exact/seeded permutation tests and Fisher-z, percentile, or BCa rank CIs"),
     "regression": (core.regression, "OLS simple/polynomial/multiple regression "
-                   "with classical/HC3 SE, t/p/R² and prediction intervals"),
+                   "with classical/HC3 SE, conditioning and influence diagnostics, t/p/R² and prediction intervals"),
     "logistic_regression": (core.logistic_regression,
-                            "1-feature logistic regression with Wald coefficient and odds-ratio CIs"),
+                            "1-feature logistic regression with Wald or profile-likelihood coefficient and odds-ratio CIs"),
     "hypothesis": (core.hypothesis, "t/z/proportion/chi-square/ANOVA/"
                    "Kruskal-Wallis/Friedman with adjusted post-hoc tests, Mann-Whitney/Wilcoxon, CIs and effect sizes"),
     "power_analysis": (power_mod.power_analysis,
@@ -178,7 +178,8 @@ EXAMPLES = {
     "regression": {"x": [1, 2, 3], "y": [2, 4, 6], "predict": 4,
                    "robust": True},
     "logistic_regression": {"x": [0, 1, 2, 3, 4, 5, 6],
-                            "y": [0, 0, 1, 0, 1, 1, 1]},
+                            "y": [0, 0, 1, 0, 1, 1, 1],
+                            "ci_method": "profile"},
     "hypothesis": {"test": "kruskal_wallis",
                    "groups": [[1, 2, 3], [6, 5, 4], [8, 9, 7]]},
     "power_analysis": {"test": "one_sample_mean", "n": 20,
