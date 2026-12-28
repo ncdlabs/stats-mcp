@@ -245,7 +245,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 505 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 521 known-value tests
 ```
 
 Tests pin special functions and statistics against independently
