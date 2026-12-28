@@ -54,6 +54,9 @@ import batch as batch_mod  # noqa: E402
 import power as power_mod  # noqa: E402
 import survival as survival_mod  # noqa: E402
 import multiple_testing as multiple_testing_mod  # noqa: E402
+import uncertainty as uncertainty_mod  # noqa: E402
+import multivariate as multivariate_mod  # noqa: E402
+import agreement as agreement_mod  # noqa: E402
 
 
 def _physics(op, digits=None, rounding="half_even", **kw):
@@ -98,6 +101,12 @@ TOOLS = {
                    "with classical/HC3 SE, conditioning and influence diagnostics, t/p/R² and prediction intervals"),
     "logistic_regression": (core.logistic_regression,
                             "1-feature logistic regression with Wald or profile-likelihood coefficient and odds-ratio CIs"),
+    "multivariate_logistic_regression": (multivariate_mod.logistic_regression,
+                            "Multivariable binary logistic regression with Wald coefficient and odds-ratio CIs"),
+    "uncertainty": (uncertainty_mod.propagate,
+                    "First-order measurement uncertainty propagation through an expression; independent inputs or supplied covariance"),
+    "agreement": (agreement_mod.agreement,
+                  "Bland-Altman bias and limits of agreement, or one-way random single-measure ICC(1,1)"),
     "hypothesis": (core.hypothesis, "t/z/proportion/chi-square/ANOVA/"
                    "Kruskal-Wallis/Friedman with adjusted post-hoc tests, Mann-Whitney/Wilcoxon, CIs and effect sizes"),
     "power_analysis": (power_mod.power_analysis,
@@ -180,6 +189,14 @@ EXAMPLES = {
     "logistic_regression": {"x": [0, 1, 2, 3, 4, 5, 6],
                             "y": [0, 0, 1, 0, 1, 1, 1],
                             "ci_method": "profile"},
+    "multivariate_logistic_regression": {
+        "x": [[i, j] for i in range(5) for j in range(5)],
+        "y": [int((i * 7 + j * 3) % 5 < 2)
+              for i in range(5) for j in range(5)]},
+    "uncertainty": {"expression": "x*y", "values": {"x": 2, "y": 3},
+                    "uncertainties": {"x": 0.1, "y": 0.2}},
+    "agreement": {"op": "bland_altman", "a": [1, 2, 3, 4],
+                  "b": [1.1, 2.1, 2.9, 4.2]},
     "hypothesis": {"test": "kruskal_wallis",
                    "groups": [[1, 2, 3], [6, 5, 4], [8, 9, 7]]},
     "power_analysis": {"test": "one_sample_mean", "n": 20,

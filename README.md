@@ -98,7 +98,7 @@ signatures, so they always match the callable surface.
 
 <!-- BEGIN GENERATED: tools (scripts/update_readme_tools.py) -->
 
-_33 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
+_36 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
 
 | Tool | What it does |
 |---|---|
@@ -110,6 +110,9 @@ _33 tools. This table is generated from the `TOOLS` registry in `server.py` by `
 | `correlation` | Pearson, Spearman, Kendall tau-b, covariance; asymptotic or exact/seeded permutation p-values and Fisher-z, percentile-bootstrap, or BCa CIs for rank correlations |
 | `regression` | OLS simple/polynomial/multiple: classical and optional HC3 robust SE, scaled-design condition estimate, leverage, studentized residuals, Cook's distance, t/p, R²/adj-R² and prediction intervals |
 | `logistic_regression` | One-feature logistic regression with line-searched Newton fitting, convergence/separation diagnostics, and Wald or profile-likelihood coefficient and odds-ratio CIs |
+| `multivariate_logistic_regression` | Multivariable binary logistic regression with Wald coefficient and odds-ratio CIs |
+| `uncertainty` | First-order measurement uncertainty propagation through an expression; independent inputs or supplied covariance |
+| `agreement` | Bland-Altman bias and limits of agreement, or one-way random single-measure ICC(1,1) |
 | `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Kruskal–Wallis and Friedman with Dunn/Wilcoxon post-hoc comparisons adjusted by Holm/BH, Mann–Whitney, Wilcoxon, CIs and effect sizes |
 | `power_analysis` | Normal-approximation power or required sample size for one/two-sample mean, paired mean, and one/two-proportion tests |
 | `survival` | Kaplan-Meier survival curves and median with log-log Greenwood CIs, log-rank test, binary-group Cox hazard ratio |
@@ -221,6 +224,21 @@ Every approximation is labelled in the result.
 // POST /v1/tools/compare
 {"op": "diff", "a": 80, "b": 100, "digits": 1}
 // -> difference 20, relative +25.0%, symmetric 22.2%, ratio/fold 1.25
+
+// Measurement uncertainty: first-order propagation, independent inputs
+// POST /v1/tools/uncertainty
+{"expression": "x*y", "values": {"x": 2, "y": 3},
+ "uncertainties": {"x": 0.1, "y": 0.2}}
+// -> result 6, standard uncertainty 0.5
+
+// Method agreement: paired bias and limits of agreement
+// POST /v1/tools/agreement
+{"op": "bland_altman", "a": [1, 2, 3, 4], "b": [1.1, 2.1, 2.9, 4.2]}
+
+// Multiple predictors in binary logistic regression
+// POST /v1/tools/multivariate_logistic_regression
+{"x": [[0,0],[0,1],[0,2],[1,0],[1,1],[1,2],[2,0],[2,1],[2,2]],
+ "y": [0,0,0,0,0,1,1,0,1]}
 ```
 
 ## Configuration
@@ -264,7 +282,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 528 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 536 known-value tests
 ```
 
 Tests pin special functions and statistics against independently
