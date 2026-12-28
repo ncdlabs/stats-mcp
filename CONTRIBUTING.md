@@ -55,7 +55,25 @@ the Gitea mirror): full test suite first, then -- only if
 `pyproject.toml`'s version is not already on PyPI -- build, `twine
 check`, and upload via PyPI Trusted Publishing (OIDC, no stored
 token). PyPI versions are immutable, so a push without a version bump
-is a green no-op. To release: bump the version in `pyproject.toml`,
-`server.json`, `server.py`, and `stats_mcp/__init__.py` (the packaging
-tests enforce they agree), note it in `CHANGELOG.md`, and merge to
-main.
+is a green no-op. To release: `python3 scripts/bump_version.py minor --apply` (updates
+every pinned version and rolls the changelog), then merge to main.
+## Auto-maintenance and releases
+
+- **Dependency bumps:** Renovate (`renovate.json`) groups Actions and
+  Python-packaging updates into weekly PRs. The core is stdlib-only,
+  so there is little to bump; nothing automerges — bumps pass the
+  same test gate as any change. Gitea is the source of truth and
+  force-mirrors to GitHub, so a bump merged only on GitHub would be
+  overwritten; land bumps in Gitea.
+- **Dead links:** `scripts/check_links.py` runs weekly on both
+  forges (`.gitea/workflows/maintenance.yml` and its GitHub twin).
+  `--internal-only` is the offline, PR-safe subset.
+- **Version bump:** `python3 scripts/bump_version.py minor --apply`
+  updates every pinned version (pyproject, `server.py`,
+  `stats_mcp/__init__.py`, `server.json`) and rolls the changelog's
+  Unreleased section into a dated release section. Dry run by
+  default. Then tests, PR, merge, tag `vX.Y.Z`; the mirror and PyPI
+  publish follow `main`.
+- **Release notes:** GitHub groups PRs by label
+  (`.github/release.yml`) when a release is cut from a tag;
+  `CHANGELOG.md` stays the human record.
