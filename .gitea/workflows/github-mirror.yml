@@ -1,0 +1,42 @@
+name: GitHub mirror sync
+# Automatic mirror to github.com/ncdlabs/stats-mcp on every push to main.
+# GitHub repo is SHA-256, this repo is SHA-1; Git cannot push across
+# formats, so history is converted with fast-export/fast-import.
+# Requires Actions secret GITHUB_PAT (fine-grained, Contents RW, this repo).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: github-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Lou's gate: mirror only after tests pass on this exact commit.
+      - name: Run tests (mirror gate)
+        run: python3 -m unittest discover -p 'test_*.py'
+      - name: Convert to SHA-256 and push
+        env:
+          GITHUB_PAT: ${{ secrets.GITHUB_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITHUB_PAT:-}" ]; then
+            echo "::error::Actions secret GITHUB_PAT is not set on ncdlabs/stats-mcp (Settings > Actions > Secrets). Mirror cannot push to GitHub without it."
+            exit 1
+          fi
+          src_fmt=$(git rev-parse --show-object-format)
+          echo "source format: $src_fmt $(git rev-parse --short HEAD)"
+          work=$(mktemp -d)
+          git init -q --object-format=sha256 -b main "$work/conv"
+          git fast-export --quiet main | git -C "$work/conv" fast-import --quiet
+          git -C "$work/conv" checkout -q -B main refs/heads/main
+          diff <(git ls-files | sort) <(git -C "$work/conv" ls-files | sort)
+          export MIRROR_TOKEN="$GITHUB_PAT" MIRROR_USER="LouGrossi"
+          git -C "$work/conv" -c credential.helper='!f() { echo username=$MIRROR_USER; echo password=$MIRROR_TOKEN; }; f' \
+            push --force https://github.com/ncdlabs/stats-mcp.git HEAD:refs/heads/main
+          echo "mirrored to GitHub main"
