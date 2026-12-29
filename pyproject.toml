@@ -65,6 +65,9 @@ packages = ["stats_mcp"]
 "uncertainty.py" = "stats_mcp/uncertainty.py"
 "multivariate.py" = "stats_mcp/multivariate.py"
 "agreement.py" = "stats_mcp/agreement.py"
+"count_regression.py" = "stats_mcp/count_regression.py"
+"diagnostic.py" = "stats_mcp/diagnostic.py"
+"meta_analysis.py" = "stats_mcp/meta_analysis.py"
 "skill/SKILL.md" = "stats_mcp/skill/SKILL.md"
 
 [tool.hatch.build.targets.sdist]
@@ -95,6 +98,9 @@ packages = ["stats_mcp"]
 "uncertainty.py" = "uncertainty.py"
 "multivariate.py" = "multivariate.py"
 "agreement.py" = "agreement.py"
+"count_regression.py" = "count_regression.py"
+"diagnostic.py" = "diagnostic.py"
+"meta_analysis.py" = "meta_analysis.py"
 "skill/SKILL.md" = "skill/SKILL.md"
 "server.json" = "server.json"
 "test_packaging.py" = "test_packaging.py"

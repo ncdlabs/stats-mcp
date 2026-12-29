@@ -98,7 +98,7 @@ signatures, so they always match the callable surface.
 
 <!-- BEGIN GENERATED: tools (scripts/update_readme_tools.py) -->
 
-_36 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
+_39 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
 
 | Tool | What it does |
 |---|---|
@@ -113,6 +113,9 @@ _36 tools. This table is generated from the `TOOLS` registry in `server.py` by `
 | `multivariate_logistic_regression` | Multivariable binary logistic regression with Wald coefficient and odds-ratio CIs |
 | `uncertainty` | First-order measurement uncertainty propagation through an expression; independent inputs or supplied covariance |
 | `agreement` | Bland-Altman bias and limits of agreement, or one-way random single-measure ICC(1,1) |
+| `meta_analysis` | Inverse-variance fixed or random-effects pooling; DerSimonian-Laird tau², Q, I², normal confidence interval, and random-effects prediction interval. Caller supplies study estimates and standard errors. |
+| `diagnostic` | Sensitivity, specificity, PPV, NPV, accuracy and Wilson intervals from TP/FP/FN/TN; empirical ROC curve and trapezoidal AUC from binary labels and scores. |
+| `count_regression` | Poisson and NB2 log-link regression for count outcomes, optional log exposure offset, incidence-rate ratios and Wald intervals. NB2 alpha is supplied by the caller and held fixed. |
 | `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Kruskal–Wallis and Friedman with Dunn/Wilcoxon post-hoc comparisons adjusted by Holm/BH, Mann–Whitney, Wilcoxon, CIs and effect sizes |
 | `power_analysis` | Normal-approximation power or required sample size for one/two-sample mean, paired mean, and one/two-proportion tests |
 | `survival` | Kaplan-Meier survival curves and median with log-log Greenwood CIs, log-rank test, binary-group Cox hazard ratio |
@@ -282,7 +285,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 536 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 543 known-value tests
 ```
 
 Tests pin special functions and statistics against independently
