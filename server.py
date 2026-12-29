@@ -57,6 +57,9 @@ import multiple_testing as multiple_testing_mod  # noqa: E402
 import uncertainty as uncertainty_mod  # noqa: E402
 import multivariate as multivariate_mod  # noqa: E402
 import agreement as agreement_mod  # noqa: E402
+import count_regression as count_regression_mod  # noqa: E402
+import diagnostic as diagnostic_mod  # noqa: E402
+import meta_analysis as meta_analysis_mod  # noqa: E402
 
 
 def _physics(op, digits=None, rounding="half_even", **kw):
@@ -107,6 +110,12 @@ TOOLS = {
                     "First-order measurement uncertainty propagation through an expression; independent inputs or supplied covariance"),
     "agreement": (agreement_mod.agreement,
                   "Bland-Altman bias and limits of agreement, or one-way random single-measure ICC(1,1)"),
+    "meta_analysis": (meta_analysis_mod.meta_analysis,
+                      "Inverse-variance fixed/random-effects pooling, Q, I-squared, DerSimonian-Laird tau-squared, and prediction interval"),
+    "diagnostic": (diagnostic_mod.diagnostic,
+                   "Diagnostic 2x2 table metrics with Wilson intervals, or empirical ROC curve and AUC from scores"),
+    "count_regression": (count_regression_mod.count_regression,
+                         "Poisson or NB2 log-link count regression with exposure offset, incidence-rate ratios and Wald intervals"),
     "hypothesis": (core.hypothesis, "t/z/proportion/chi-square/ANOVA/"
                    "Kruskal-Wallis/Friedman with adjusted post-hoc tests, Mann-Whitney/Wilcoxon, CIs and effect sizes"),
     "power_analysis": (power_mod.power_analysis,
@@ -197,6 +206,12 @@ EXAMPLES = {
                     "uncertainties": {"x": 0.1, "y": 0.2}},
     "agreement": {"op": "bland_altman", "a": [1, 2, 3, 4],
                   "b": [1.1, 2.1, 2.9, 4.2]},
+    "meta_analysis": {"estimates": [0.2, 0.5, 0.1],
+                      "standard_errors": [0.1, 0.2, 0.15]},
+    "diagnostic": {"tp": 90, "fp": 10, "fn": 20, "tn": 80},
+    "count_regression": {
+        "x": [[i] for i in range(10)],
+        "y": [2, 2, 3, 3, 4, 5, 5, 6, 7, 8]},
     "hypothesis": {"test": "kruskal_wallis",
                    "groups": [[1, 2, 3], [6, 5, 4], [8, 9, 7]]},
     "power_analysis": {"test": "one_sample_mean", "n": 20,

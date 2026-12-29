@@ -41,6 +41,16 @@ third-party code.
 
 ## Tools
 
+Meta-analysis accepts study-level estimates and standard errors, pools by
+inverse variance, and labels random-effects results as DerSimonian-Laird.
+Its confidence and prediction intervals use normal critical values; it does
+not apply a Hartung-Knapp small-sample adjustment. Diagnostic table intervals
+are Wilson intervals; ROC AUC is empirical trapezoidal area with tied scores
+sharing a threshold. Count regression uses Poisson or NB2 IRLS with a log link;
+NB2 dispersion alpha is caller supplied and fixed, and coefficient intervals
+are Wald intervals. All three tools require caller-provided observations and
+make no external data requests.
+
 | Tool | Covers |
 |---|---|
 | `evaluate` | Safe expression evaluator (AST allowlist, no eval): + − × ÷ mod pow roots, log/exp, trig/hyperbolic (rad/deg), factorial, gcd/lcm, floor/ceil/abs, constants pi/e/tau, variables |
