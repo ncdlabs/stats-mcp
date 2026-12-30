@@ -1,6 +1,5 @@
 """Inverse-variance fixed and DerSimonian-Laird random-effects meta-analysis."""
 import math
-import statistics
 
 import core
 
@@ -33,7 +32,7 @@ def meta_analysis(estimates, standard_errors, model="random", confidence=0.95,
     weights = fixed_weights if model == "fixed" else [1 / (se * se + tau2) for se in ses]
     pooled = sum(w * e for w, e in zip(weights, es)) / sum(weights)
     se_pool = math.sqrt(1 / sum(weights))
-    z = statistics.NormalDist().inv_cdf((1 + confidence) / 2)
+    z = core._ND.inv_cdf((1 + confidence) / 2)
     ci = [pooled - z * se_pool, pooled + z * se_pool]
     i2 = max(0.0, (q - df) / q) if q > 0 else 0.0
     prediction = ([pooled - z * math.sqrt(tau2 + se_pool ** 2),

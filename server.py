@@ -604,10 +604,13 @@ def handle_rpc(body, config=None):
             return ok({"content": [{"type": "text",
                                     "text": json.dumps(result)}],
                        "structuredContent": result, "isError": False})
-        except Exception as exc:  # tool errors are MCP results, not 500s
+        except (core.StatsError, BusyError, ToolTimeoutError) as exc:
             return ok({"content": [{"type": "text",
                                     "text": str(exc)[:500]}],
                        "isError": True})
+        except Exception as exc:  # genuine server fault
+            return _rpc_error(mid, -32603,
+                              f"internal error: {type(exc).__name__}", 500)
     return _rpc_error(mid, -32601, f"method not found: {method}")
 
 

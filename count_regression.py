@@ -72,6 +72,8 @@ def count_regression(x, y, family="poisson", exposure=None, alpha=0.0,
         raise core.StatsError("each count predictor must vary")
     design = [[1.0] + [(row[j] - means[j]) / scales[j] for j in range(p)] for row in rows]
     q = p + 1
+    if len(rows) <= q:
+        raise core.StatsError("count regression needs more observations than predictors plus intercept")
     log_exp = [math.log(v) for v in exposures]
     beta = [math.log((sum(ys) + 0.5) / sum(exposures))] + [0.0] * p
     converged = False

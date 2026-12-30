@@ -663,7 +663,7 @@ def _worker_main():
             resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
             mem = 2 * 1024 ** 3
             resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-        except Exception:
+        except (ImportError, OSError, ValueError, OverflowError):
             pass
         reply = {"ok": True, "result": _compute(req["op"], req["kw"])}
     except SymbolicUnavailable as e:
