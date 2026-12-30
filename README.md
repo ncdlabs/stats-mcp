@@ -60,7 +60,7 @@ Or with Docker — prebuilt images are published on every push to
 
 ```sh
 docker pull ghcr.io/ncdlabs/stats-mcp:latest
-# or: docker pull ncdlabs/stats-mcp:latest
+# or: docker pull louminator/stats-mcp:latest
 ```
 
 Or build it yourself:
