@@ -152,7 +152,7 @@ def evaluate(expression, variables=None, angle="rad", digits=None,
     exact = None
     try:  # exact rational when the expression is pure rational arithmetic
         exact = str(_eval_exact(tree, variables or {}))
-    except Exception:
+    except (StatsError, ArithmeticError, ValueError, TypeError):
         pass
     out = {"result": r, "expression": expression}
     if exact is not None:
@@ -299,7 +299,7 @@ def arithmetic(op, a=None, b=None, values=None, digits=None, rounding="half_even
                      "power": fa ** _int(b) if abs(b) <= 1000 else None}[op]
             if exact is not None:
                 out["exact"] = str(exact)
-        except Exception:
+        except (StatsError, ArithmeticError, ValueError, TypeError):
             pass
     return _out(out, digits=digits, rounding=rounding)
 

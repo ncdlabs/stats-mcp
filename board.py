@@ -50,9 +50,11 @@ TEMPLATES = {
 def _board(board):
     boards = _boards()
     if board is None:
-        return boards[0]
+        board = boards[0]
     if board not in boards:
         raise StatsError(f"board must be one of {list(boards)}")
+    if not _SAFE.match(str(board)):
+        raise StatsError("board contains disallowed characters")
     return board
 
 

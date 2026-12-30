@@ -27,6 +27,11 @@ class DiagnosticTests(unittest.TestCase):
         with self.assertRaises(StatsError):
             diagnostic("roc", labels=[0, 0], scores=[1, 2])
 
+    def test_no_unused_threshold_parameter(self):
+        # threshold was a dead parameter; signature must not accept it.
+        with self.assertRaises(TypeError):
+            diagnostic(tp=9, fp=1, fn=1, tn=9, threshold=0.9)
+
 
 if __name__ == "__main__":
     unittest.main()

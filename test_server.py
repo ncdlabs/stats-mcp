@@ -112,6 +112,25 @@ class WorkerTests(unittest.TestCase):
 
 
 class RpcTests(unittest.TestCase):
+    def test_unexpected_tool_exception_is_rpc_error_not_tool_success(self):
+        # An unexpected server/runtime fault must not be masked as a tool result.
+        original = server.call_tool
+        def boom(*_a, **_k):
+            raise RuntimeError("boom")
+        server.call_tool = boom
+        try:
+            code, obj = server.handle_rpc(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "evaluate", "arguments": {"expression": "1+1"}}},
+                config=make_config())
+        finally:
+            server.call_tool = original
+        self.assertEqual(code, 500)
+        self.assertEqual(obj["error"]["code"], -32603)
+        self.assertIn("internal error", obj["error"]["message"])
+        self.assertNotIn("boom", obj["error"]["message"])
+        self.assertNotIn("result", obj)
+
     def test_new_statistical_tools_are_registered_with_schemas(self):
         self.assertIn("power_analysis", server.TOOLS)
         self.assertIn("survival", server.TOOLS)

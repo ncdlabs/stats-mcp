@@ -29,6 +29,12 @@ class CountRegressionTests(unittest.TestCase):
         with self.assertRaises(StatsError):
             count_regression(self.X, self.Y, exposure=[0.0] * 10)
 
+    def test_underdetermined_design_has_clear_error(self):
+        # 5 rows, 5 predictors => 6 params; need n > predictors + intercept.
+        x = [[i, i + 1, i + 2, i + 3, i + 4] for i in range(5)]
+        with self.assertRaisesRegex(StatsError, "more observations than predictors"):
+            count_regression(x, [1, 2, 3, 4, 5])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,7 +25,7 @@ def _binary(values, name):
 
 
 def diagnostic(op="table", tp=None, fp=None, fn=None, tn=None,
-               labels=None, scores=None, threshold=0.5, confidence=0.95,
+               labels=None, scores=None, confidence=0.95,
                digits=None, rounding="half_even"):
     """Compute test metrics or ROC curve/AUC (positive score means disease)."""
     confidence = core.num(confidence, "confidence")
