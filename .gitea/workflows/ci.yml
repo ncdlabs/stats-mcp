@@ -1,0 +1,24 @@
+name: CI
+
+# Gitea gate for this branch: ubuntu only. Without .gitea/workflows,
+# Gitea falls back to .github/workflows/ci.yml, whose macos/windows
+# matrix jobs queue forever (no such runners) and CI never completes.
+# Mirrors main's .gitea/workflows/ci.yml minus the README tool-table
+# check (scripts/update_readme_tools.py does not exist on this branch).
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: python3 -m unittest discover -p 'test_*.py'
+      - name: Smoke test stdio transport
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"269/425*100","digits":1}}}' \
+            | python3 server.py --stdio | grep -q '63.3'
