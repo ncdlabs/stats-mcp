@@ -125,15 +125,22 @@ jobs:
         run: |
           docker run -d --name stats-mcp-smoke -p 8080:8080 \
             -e STATS_MCP_TOKEN=ci-smoke-token stats-mcp:smoke
+          trap 'docker logs stats-mcp-smoke || true; docker rm -f stats-mcp-smoke || true' EXIT
+          ok=""
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8080/healthz; then break; fi
+            if curl -fsS http://127.0.0.1:8080/healthz; then ok=1; break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' stats-mcp-smoke)" != "true" ]; then
+              echo "container exited early"; exit 1
+            fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:8080/healthz
+          [ -n "$ok" ] || { echo "healthz never came up"; curl -sS -i http://127.0.0.1:8080/healthz || true; exit 1; }
+          echo
           curl -fsS http://127.0.0.1:8080/v1/tools/evaluate \
             -H 'Authorization: Bearer ci-smoke-token' \
-            -d '{"expression": "269/425*100", "digits": 1}' | grep -q '63.3'
-          docker rm -f stats-mcp-smoke
+            -H 'Content-Type: application/json' \
+            -d '{"expression": "269/425*100", "digits": 1}' | tee /tmp/eval.json
+          grep -q '63.3' /tmp/eval.json
 
       - name: Log in to GHCR
         if: env.PUSH == 'true'
