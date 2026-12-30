@@ -335,13 +335,15 @@ class DockerfileTests(unittest.TestCase):
                 self.assertIn(f"{module}.py", dockerfile)
 
     def test_image_removes_unused_vulnerable_setuptools(self):
-        # Base image bundles setuptools 70.3.0 (CVE-2025-47273,
-        # CVE-2026-59890, GHSA-xmj3-9gf7-h52w); runtime is stdlib-only,
-        # so the Dockerfile must uninstall it and assert it is gone.
+        # Scanners flag setuptools 70.3.0 (CVE-2025-47273,
+        # CVE-2026-59890, GHSA-xmj3-9gf7-h52w) from pip's vendored
+        # SBOM; runtime is stdlib-only, so the Dockerfile must remove
+        # pip (and ensurepip) as well and assert both are gone.
         with open(os.path.join(HERE, "Dockerfile")) as fh:
             dockerfile = fh.read()
-        self.assertIn("pip uninstall -y setuptools", dockerfile)
-        self.assertIn("find_spec('setuptools')", dockerfile)
+        self.assertIn("pip uninstall -y setuptools wheel pip", dockerfile)
+        self.assertIn("ensurepip", dockerfile)
+        self.assertIn("find_spec(m)", dockerfile)
         for name in os.listdir(HERE):
             if name.endswith(".py") and not name.startswith("test_"):
                 with open(os.path.join(HERE, name)) as fh:

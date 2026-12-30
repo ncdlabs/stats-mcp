@@ -141,10 +141,11 @@ jobs:
             -H 'Content-Type: application/json' \
             -d '{"expression": "269/425*100", "digits": 1}' | tee /tmp/eval.json
           grep -q '63.3' /tmp/eval.json
-          # Bundled setuptools 70.3.0 is CVE-flagged and unused; the
-          # Dockerfile removes it, so it must not be importable.
+          # setuptools 70.3.0 is CVE-flagged via pip's vendored SBOM
+          # and unused; Dockerfile removes pip+setuptools, so neither
+          # may be importable in the image.
           docker run --rm --entrypoint python3 stats-mcp:smoke -c \
-            "import importlib.util, sys; sys.exit(importlib.util.find_spec('setuptools') is not None)"
+            "import importlib.util, sys; sys.exit(any(importlib.util.find_spec(m) is not None for m in ('setuptools', 'pip')))"
 
       - name: Log in to GHCR
         if: env.PUSH == 'true'

@@ -1,12 +1,13 @@
 FROM python:3.15-alpine
 # Runtime is stdlib-only (pyproject dependencies = []); nothing imports
-# setuptools. The base image's bundled setuptools 70.3.0 carries
-# CVE-2025-47273, CVE-2026-59890 and GHSA-xmj3-9gf7-h52w, so remove it
-# (pip stays, so optional extras can still be installed if wanted) and
-# fail the build if it is still importable afterwards.
-RUN python3 -m pip uninstall -y setuptools \
- && rm -f /usr/local/lib/python*/ensurepip/_bundled/setuptools*.whl \
- && python3 -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('setuptools') is not None)"
+# setuptools or pip. Scanners flag setuptools 70.3.0 (CVE-2025-47273,
+# CVE-2026-59890, GHSA-xmj3-9gf7-h52w) from pip's vendored SBOM
+# (pip/_vendor/bom.cdx.json: setuptools stripped to pkg_resources), so
+# removing setuptools alone is not enough: remove pip and the ensurepip
+# bundle too, and fail the build if either is still importable.
+RUN python3 -m pip uninstall -y setuptools wheel pip \
+ && rm -rf /usr/local/lib/python*/ensurepip \
+ && python3 -c "import importlib.util, sys; sys.exit(any(importlib.util.find_spec(m) is not None for m in ('setuptools', 'pip')))"
 WORKDIR /app
 # Every module server.py imports must be in the image; copying *.py
 # keeps a new tool module from silently breaking container startup.
