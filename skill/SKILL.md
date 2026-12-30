@@ -14,7 +14,11 @@ date, unit/currency conversion, comparison, or board count you report:
 2. **Copy verbatim.** Use the tool's `formatted` string or fields
    exactly as returned. Do not re-round, re-sum, or "tidy" digits.
    Need different precision? Call again with `digits`.
-3. **One call per derived number.** A percent needs its own call even
+3. **Chain with `batch`, never through your head.** When a derived
+   number needs an intermediate result, use one `batch` call with
+   `{"$ref": "step_id.result"}` references — intermediates are
+   substituted server-side and never pass through the model.
+   **One call per derived number** still applies inside the batch. A percent needs its own call even
    if you have both counts. A delta needs its own call. Yesterday
    comparisons go through `board_stats`/`timeseries`, not subtraction
    in prose.
@@ -43,3 +47,8 @@ date, unit/currency conversion, comparison, or board count you report:
    source/date); date math needs explicit reference dates. If you
    don't have them, ask or label the result unverified — never
    fetch, assume, or use a remembered rate or "today".
+
+10. **Units carry dimensions.** Quantity math goes through
+    `units` op `quantity`/`dimensional_check` with explicit units
+    (`kg*m/s^2`, `N`); a dimension-mismatch error means the inputs
+    are wrong — fix them, never strip units to make it pass.

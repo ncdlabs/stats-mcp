@@ -1,0 +1,23 @@
+name: Feature request
+description: A new function, constant, unit, or capability
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need calculated?
+      description: The function/quantity, its inputs, and what an agent would cite the result for.
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: Reference
+      description: Authoritative source for the formula/constant (CODATA, IAU, NIST, textbook, paper). Results here are exact and citable, so sources matter.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Worked example
+      description: One input with the known-correct output, so it can become a test.

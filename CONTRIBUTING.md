@@ -36,10 +36,45 @@ python3 server.py --stdio    # newline JSON-RPC for local MCP clients
    `core.StatsError` on bad input.
 2. Register it in `TOOLS` in `server.py` with a one-line description.
 3. Add known-value tests.
-4. Document it in `README.md` (tool table + example) and `SPEC.md`.
+4. Regenerate the README tool table
+   (`python3 scripts/update_readme_tools.py` -- membership, order,
+   and count come from the `TOOLS` registry; CI fails if the table
+   is stale), enrich the new tool's seeded row, add an example, and
+   document it in `SPEC.md`.
 5. Note it in `CHANGELOG.md` under Unreleased.
 
 ## Pull requests
 
 Keep them focused: one tool/op family per PR where practical. CI runs
 the full test suite on Python 3.11–3.13; it must be green.
+
+## Releasing to PyPI
+
+Automatic. Every push to `main` runs
+`.github/workflows/publish-pypi.yml` on GitHub (main arrives there via
+the Gitea mirror): full test suite first, then -- only if
+`pyproject.toml`'s version is not already on PyPI -- build, `twine
+check`, and upload via PyPI Trusted Publishing (OIDC, no stored
+token). PyPI versions are immutable, so a push without a version bump
+is a green no-op. To release: `python3 scripts/bump_version.py minor --apply` (updates
+every pinned version and rolls the changelog), then merge to main.
+## Auto-maintenance and releases
+
+- **Dependency bumps:** Renovate (`renovate.json`) groups Actions and
+  Python-packaging updates into weekly PRs. The core is stdlib-only,
+  so there is little to bump; nothing automerges — bumps pass the
+  same test gate as any change. Gitea is the source of truth and
+  force-mirrors to GitHub, so a bump merged only on GitHub would be
+  overwritten; land bumps in Gitea.
+- **Dead links:** `scripts/check_links.py` runs weekly on both
+  forges (`.gitea/workflows/maintenance.yml` and its GitHub twin).
+  `--internal-only` is the offline, PR-safe subset.
+- **Version bump:** `python3 scripts/bump_version.py minor --apply`
+  updates every pinned version (pyproject, `server.py`,
+  `stats_mcp/__init__.py`, `server.json`) and rolls the changelog's
+  Unreleased section into a dated release section. Dry run by
+  default. Then tests, PR, merge, tag `vX.Y.Z`; the mirror and PyPI
+  publish follow `main`.
+- **Release notes:** GitHub groups PRs by label
+  (`.github/release.yml`) when a release is cut from a tag;
+  `CHANGELOG.md` stays the human record.

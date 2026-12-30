@@ -1,0 +1,36 @@
+name: Deploy demo
+
+# Lou Dec 27: demo auto-updates on every push to main, no manual step.
+# Workflow-file change (Juno/Aster rule). Tests gate; staging smoke gates
+# prod; same versioned ConfigMap both places. Rollback: patch deployment
+# volume to previous stats-demo-code-<sha12> (see scripts/deploy_demo.py).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: deploy-demo
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check README tool table is generated and current
+        run: python3 scripts/update_readme_tools.py --check
+      - name: Run tests
+        run: python3 -m unittest discover -p 'test_*.py'
+      - name: Smoke test stdio transport
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"269/425*100","digits":1}}}' \
+            | python3 server.py --stdio | grep -q '63.3'
+      - name: Deploy staging then prod
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_MCP_DEMO }}
+        run: |
+          umask 077
+          printf '%s' "$KUBECONFIG_B64" | base64 -d > /tmp/kubeconfig
+          export KUBECONFIG=/tmp/kubeconfig
+          python3 scripts/deploy_demo.py
+      # No public health check: runners cannot resolve mcp.ncdlabs.com
+      # (run 24298). Staging smoke + prod rollout above are the gate.

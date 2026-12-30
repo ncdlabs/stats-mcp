@@ -4,6 +4,55 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/);
 versioning is [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- README tool table is generated from the `TOOLS` registry
+  (`scripts/update_readme_tools.py`): membership, order, and count
+  update automatically, hand-written descriptions are preserved,
+  and CI (`--check` step plus `test_readme_tools.py`) fails when
+  the table drifts from the registry.
+- PyPI auto-publish: pushes to main run the full test suite on
+  GitHub, then publish to PyPI via Trusted Publishing (no stored
+  token) when the version is not already published.
+- Auto-maintenance: Renovate config (grouped weekly Actions/packaging
+  bumps), weekly link-check workflows, GitHub release-notes
+  categories, README badges, and `scripts/bump_version.py` +
+  `scripts/check_links.py` (stdlib only, tested).
+
+## [1.4.0] - 2026-12-27
+
+### Added
+- `batch` tool: chained calls in one request with `{"$ref": ...}`
+  substitution from earlier step results, so intermediates never pass
+  through the model. `on_error` stop/continue; dependents of a failed
+  step are skipped, never fed placeholders; 50-step cap, no nesting.
+- Dimensional analysis in `units`: `dimension`, `dimensional_check`,
+  and `quantity` ops parse compound unit expressions (`kg*m/s^2`,
+  `N`, `kWh`, `(m/s)^2`), report dimension vectors and canonical SI
+  units, do quantity arithmetic, and refuse mismatched dimensions.
+- Worked example in every tool's `tools/list` description, executed
+  by the test suite so examples cannot rot.
+- Symbolic depth: `apart`/`together`/`cancel`/`trigsimp`/`powsimp`,
+  `roots` with multiplicity, exact `summation`/`product`, and
+  `dsolve` for exact ODEs with optional initial conditions.
+
+## [1.3.1] - 2026-12-26
+
+### Fixed
+- Docker image now contains every module `server.py` imports
+  (previously `exact`, `chemistry`, `signal_opt`, `plotting`, and
+  `symbolic` were missing and the container could not start).
+- HTTP binds `127.0.0.1` by default; a non-loopback bind requires
+  bearer auth (`STATS_MCP_TOKEN` / `STATS_MCP_TOKENS_FILE`) or
+  explicit `STATS_MCP_ALLOW_UNAUTHENTICATED=1`.
+- Tool workers use spawn instead of Unix-only fork from the threaded
+  HTTP server; the memory cap is best-effort where unsupported.
+- HTTP read deadline, bounded concurrent connections (`503`), and
+  invalid client requests return 4xx instead of 500.
+- Invalid configuration (e.g. `STATS_MCP_CONCURRENCY=banana`) fails
+  startup cleanly with an actionable error instead of a traceback.
+
 ## [1.3.0] - 2026-12-26
 
 ### Added

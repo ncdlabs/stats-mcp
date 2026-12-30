@@ -28,12 +28,28 @@ third-party code.
 
 ## Transports
 
-- HTTP: `POST /mcp` (JSON-RPC, JSON-RPC), `GET /healthz`, `POST /v1/tools/<name>`. Optional bearer
-  auth via `STATS_MCP_TOKENS_FILE` (JSON `{client: {"token": ...}}`);
-  unset = open (local/dev only, logged at startup).
+- HTTP: `POST /mcp` (JSON-RPC), `GET /healthz`, `POST /v1/tools/<name>`.
+  Binds `127.0.0.1` by default; a non-loopback bind requires bearer
+  auth (`STATS_MCP_TOKEN` or `STATS_MCP_TOKENS_FILE` JSON
+  `{client: {"token": ...}}`) or explicit
+  `STATS_MCP_ALLOW_UNAUTHENTICATED=1`. Request bodies have a read
+  deadline, connections and tool workers are concurrency-bounded,
+  invalid client requests get 4xx (never 500), and invalid operator
+  configuration fails startup cleanly. Tool workers are spawned
+  (not forked) for portability and thread safety.
 - Stdio: `server.py --stdio`, newline JSON-RPC, for local MCP clients.
 
 ## Tools
+
+Meta-analysis accepts study-level estimates and standard errors, pools by
+inverse variance, and labels random-effects results as DerSimonian-Laird.
+Its confidence and prediction intervals use normal critical values; it does
+not apply a Hartung-Knapp small-sample adjustment. Diagnostic table intervals
+are Wilson intervals; ROC AUC is empirical trapezoidal area with tied scores
+sharing a threshold. Count regression uses Poisson or NB2 IRLS with a log link;
+NB2 dispersion alpha is caller supplied and fixed, and coefficient intervals
+are Wald intervals. All three tools require caller-provided observations and
+make no external data requests.
 
 | Tool | Covers |
 |---|---|
@@ -42,16 +58,22 @@ third-party code.
 | `percent_ratio` | percent of, percent change, percentage points, ratio simplify/scale, proportion solve, rates (per-unit), markup/margin, weighted average |
 | `describe` | n, sum, mean, median, mode, min/max/range, quartiles/IQR, percentiles, variance/SD (pop+sample), MAD, skewness, kurtosis, trimmed mean, geometric/harmonic mean, CV, SEM, z-scores, outliers (IQR rule) |
 | `distribution` | normal, binomial, Poisson, exponential, uniform, beta, gamma, chi-square, Student t, F: pdf/pmf, cdf, sf, quantile where defined; mean/variance |
-| `correlation` | Pearson, Spearman, Kendall tau-b, covariance, point-biserial via Pearson on 0/1 |
-| `regression` | Simple + multiple linear (OLS, coefficients, SE, t, p, R²/adj-R², residuals, prediction + PI), polynomial fit, logistic (1-feature, Newton) |
-| `hypothesis` | One/two-sample & paired t, Welch, z-test, proportion z (1/2 sample), chi-square goodness-of-fit & independence, one-way ANOVA, Mann-Whitney U, Wilcoxon signed-rank, confidence intervals (mean, proportion Wilson, difference), Cohen's d / Hedges g, required sample size (mean/proportion) |
+| `correlation` | Pearson, Spearman, Kendall tau-b, covariance, point-biserial via Pearson on 0/1; rank p-values via asymptotic or exact/permutation inference, Fisher-z, percentile-bootstrap or BCa CIs; resample count and seed reported |
+| `regression` | Simple + multiple linear (OLS, classical SE and optional HC3 sandwich SE, scaled-design condition estimate, leverage, studentized residuals, Cook's distance, t/p, R²/adj-R², residuals, prediction + PI), polynomial fit, logistic (1-feature, line-searched Newton, Wald or profile-likelihood coefficient and odds-ratio CIs, convergence/separation metadata) |
+| `multivariate_logistic_regression` | Binary logistic regression with 2–20 predictors, line-searched Newton fitting, Wald coefficient/odds-ratio CIs and optional prediction probability |
+| `uncertainty` | First-order Taylor propagation of standard input uncertainties through a safe expression, with independent inputs or an explicit covariance matrix; numerical gradients are labelled |
+| `agreement` | Bland-Altman bias and limits of agreement with confidence intervals, or balanced one-way random single-measure ICC(1,1) with F-based interval |
+| `hypothesis` | One/two-sample & paired t, Welch, z-test, proportion z (1/2 sample), chi-square goodness-of-fit & independence, one-way ANOVA, Kruskal-Wallis with Dunn post-hoc and Friedman with paired Wilcoxon post-hoc (Holm or BH adjusted), Mann-Whitney U and Wilcoxon signed-rank, confidence intervals, Cohen's d / Hedges g, confidence-interval precision sample size |
+| `power_analysis` | Normal-approximation power or required sample size for one-sample means, two-sample means, paired means, one proportion, and two proportions; two-sample n is per group |
+| `survival` | Kaplan-Meier curve/median with log-log Greenwood CIs, Mantel-Cox log-rank test, and binary-group Cox proportional-hazards model (Breslow ties) |
+| `multiple_testing` | Holm step-down family-wise error and Benjamini-Hochberg false-discovery-rate adjusted p-values; BH assumptions are returned in the method note |
 | `timeseries` | Deltas, percent changes, rolling mean/median/SD, EMA, CAGR, compound growth projection, linear-trend forecast, moving-average forecast, autocorrelation (lag k), index rebasing |
 | `bayes` | Bayes theorem (prior/sensitivity/specificity or likelihoods), posterior odds update (sequential evidence), Beta-binomial posterior + credible interval + predictive, naive Bayes (categorical + Gaussian) train/predict in one call, Bayes factor from marginal likelihoods |
 | `algebra` | Polynomial expand/simplify/add/sub/mul/div, factor (rational roots, quadratics, difference of squares/cubes, grouping-free), solve linear/quadratic/cubic/polynomial (exact rational + numeric), linear systems (solve, determinant, inverse, rank), function evaluate/compose, derivative & integral (polynomial exact; numeric derivative/Simpson for expressions), simplify rational expressions (cancel common polynomial factor) |
 | `dates` | Strict ISO date/datetime diff/add (month-end clamp), business days (a, b] with holidays, add_business_days, age, weekday, duration; fixed offsets only, no named zones/DST, no hidden today/now |
 | `units` | Conversion: length/mass/volume/area/speed/time/data (SI vs IEC)/energy/pressure exact-definition factors; temperature affine via Kelvin, below absolute zero = error |
 | `currency` | Convert at caller-supplied rate only (as_of/source echoed), format with ISO minor units, exact-cent split (tip+tax on subtotal), compound, loan, NPV, IRR (one root; multiple-root note) |
-| `compare` | Diff (absolute/relative/symmetric/ratio/fold/log2-fold), proportion CI Wilson + Clopper-Pearson exact, odds/risk ratio + log CI + Fisher exact, Poisson rate CI (Garwood), Fisher-z correlation CI, mean-diff CI, Theil-Sen, weighted regression; approximations labelled |
+| `compare` | Diff (absolute/relative/symmetric/ratio/fold/log2-fold), proportion CI Wilson + Clopper-Pearson exact, odds/risk ratio + log CI + Fisher exact, risk difference and NNT/NNH with interval behavior labelled, Poisson rate CI (Garwood), Fisher-z correlation CI, mean-diff CI, Theil-Sen, weighted regression; approximations labelled |
 | `physics` | General physics (SI, op selects equation): kinematics/SUVAT, projectile, dynamics/friction/incline, energy/work/power, momentum/collisions, rotation/inertia/rolling, gravitation/orbits/escape, fluids (hydrostatic/buoyancy/Bernoulli/Poiseuille), SHM, thermo (ideal gas, Carnot, adiabatic), waves/Doppler/standing waves, optics (Snell, lens/mirror, diffraction), electricity/magnetism, AC circuits/resonance |
 | `quantum_astro` | Quantum basics (photon E=hf, de Broglie, uncertainty, Bohr/Rydberg, blackbody/Wien/Stefan-Boltzmann, photoelectric, Compton), relativity (gamma, dilation/contraction, E²=(pc)²+(mc²)², velocity addition, Doppler), astronomy (Kepler, vis-viva, magnitudes/distance modulus, parallax, Hubble, Schwarzschild, Roche/Hill, synodic, angular size, stellar L/R/T); CODATA/IAU constants labelled |
 | `advanced_math` | Numeric calculus on expressions (derivative, adaptive-Simpson integral, root-finding, extrema, limits, Taylor, series, ODE RK4 — approximations labelled with method/error), vectors, complex numbers, triangle/geometry/trig, eigenvalues, least squares, interpolation |

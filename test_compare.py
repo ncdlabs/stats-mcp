@@ -106,6 +106,20 @@ class TwoByTwo(unittest.TestCase):
         self.assertEqual(cmp("odds_ratio", a=20, b=80, c=10, d=90)
                          ["odds_ratio"], 2.25)
 
+    def test_nnt_nnh_and_unbounded_intervals(self):
+        benefit = cmp("risk_ratio", a=10, b=90, c=20, d=80)
+        self.assertEqual(benefit["nnt"], 10)
+        self.assertIsNone(benefit["nnh"])
+        self.assertIsNotNone(benefit["nnt_ci"])
+        self.assertIn("NNT=10", benefit["formatted"])
+        harm = cmp("risk_ratio", a=30, b=70, c=10, d=90)
+        self.assertEqual(harm["nnh"], 5)
+        self.assertIsNone(harm["nnt"])
+        crossing = cmp("risk_ratio", a=10, b=90, c=10, d=90)
+        self.assertIsNone(crossing["nnt_ci"])
+        self.assertIsNone(crossing["nnh_ci"])
+        self.assertIn("includes zero", crossing["nnt_nnh_note"])
+
     def test_fisher_strong_association(self):
         # [[8,2],[1,9]] two-sided Fisher p ~ 0.00548 (standard tables)
         r = cmp("odds_ratio", a=8, b=2, c=1, d=9)

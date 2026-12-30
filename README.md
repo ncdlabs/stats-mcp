@@ -1,5 +1,14 @@
 # stats-mcp — deterministic science & math for LLM agents
 
+[![CI](https://github.com/ncdlabs/stats-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ncdlabs/stats-mcp/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/stats-mcp)](https://pypi.org/project/stats-mcp/)
+[![Python](https://img.shields.io/pypi/pyversions/stats-mcp)](https://pypi.org/project/stats-mcp/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![MCP](https://img.shields.io/badge/MCP-server-4a7dff)](https://modelcontextprotocol.io)
+[![Dependencies](https://img.shields.io/badge/dependencies-stdlib--only-brightgreen)](#quick-start)
+
+<!-- mcp-name: io.github.ncdlabs/stats-mcp -->
+
 LLMs are fluent and bad at arithmetic — and at physics, astronomy,
 advanced math, and computer-science formulas. stats-mcp is a
 science MCP, usable well beyond any one agent framework: an
@@ -8,9 +17,8 @@ deterministically, so an agent never computes in its head: call a
 tool, copy the `formatted` string verbatim. Same input → same output,
 byte for byte, every time.
 
-- **Python 3.11+ standard library for core tools.** The optional
-  `symbolic` tool uses SymPy when installed; other tools need no third-party
-  dependencies.
+- **Python 3.11+ standard library only.** No dependencies, no supply
+  chain, nothing to install.
 - **No RNG, no clock, no network** in the compute core. Dates and
   currency rates are explicit inputs, echoed back — never fetched,
   never assumed.
@@ -31,8 +39,18 @@ rules): [skill/SKILL.md](skill/SKILL.md). Contributing:
 ## Quick start
 
 ```sh
-git clone <this-repo> && cd stats-mcp
-python3 server.py            # HTTP on :8080 — POST /mcp, GET /healthz
+pip install stats-mcp
+stats-mcp --stdio            # newline-delimited JSON-RPC on stdio
+stats-mcp                    # HTTP on 127.0.0.1:8080
+```
+
+Or without installing: `uvx stats-mcp --stdio`. Optional symbolic tool: `pip install 'stats-mcp[symbolic]'`.
+
+From source:
+
+```sh
+git clone https://github.com/ncdlabs/stats-mcp && cd stats-mcp
+python3 server.py            # HTTP on 127.0.0.1:8080 — POST /mcp, GET /healthz
 python3 server.py --stdio    # newline-delimited JSON-RPC on stdio
 python3 -m unittest discover -p 'test_*.py' -v
 ```
@@ -41,7 +59,10 @@ Or with Docker:
 
 ```sh
 docker build -t stats-mcp .
-docker run --rm -p 127.0.0.1:8080:8080 stats-mcp
+# The container binds 0.0.0.0, so a bearer token is required:
+docker run --rm -p 8080:8080 -e STATS_MCP_TOKEN=change-me stats-mcp
+curl -s localhost:8080/v1/tools/evaluate -H 'Authorization: Bearer change-me' \
+  -d '{"expression": "269/425*100", "digits": 1}' 
 ```
 
 ### Use it from an MCP client (stdio)
@@ -52,8 +73,8 @@ Most MCP clients accept a config like:
 {
   "mcpServers": {
     "stats": {
-      "command": "python3",
-      "args": ["/path/to/stats-mcp/server.py", "--stdio"]
+      "command": "uvx",
+      "args": ["stats-mcp", "--stdio"]
     }
   }
 }
@@ -75,6 +96,10 @@ signatures, so they always match the callable surface.
 
 ## Tools
 
+<!-- BEGIN GENERATED: tools (scripts/update_readme_tools.py) -->
+
+_39 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
+
 | Tool | What it does |
 |---|---|
 | `evaluate` | Safe expression evaluator (AST allowlist, no `eval`): arithmetic, powers/roots, log/exp, trig/hyperbolic (rad/deg), factorial, gcd/lcm, constants, variables; exact rational result when possible |
@@ -82,17 +107,26 @@ signatures, so they always match the callable surface.
 | `percent_ratio` | Percent of/change, percentage points, apply-percent, ratio simplify/scale, proportion solve, rates, markup/margin, weighted average |
 | `describe` | n, sum, mean, median, mode, quartiles/IQR, percentiles, variance/SD (population + sample), MAD, skewness, kurtosis, trimmed/geometric/harmonic means, CV, SEM, z-scores, IQR outliers |
 | `distribution` | Normal, binomial, Poisson, exponential, uniform, beta, gamma, chi-square, Student t, F — pdf/pmf, cdf, sf, quantile, mean, variance |
-| `correlation` | Pearson, Spearman, Kendall tau-b, covariance |
-| `regression` | OLS simple/polynomial/multiple: coefficients, SE, t, p, R²/adj-R², residuals, prediction + prediction intervals |
-| `logistic_regression` | One-feature logistic regression (Newton) |
-| `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Mann–Whitney, Wilcoxon, CIs, Cohen's d / Hedges g, required sample size |
+| `correlation` | Pearson, Spearman, Kendall tau-b, covariance; asymptotic or exact/seeded permutation p-values and Fisher-z, percentile-bootstrap, or BCa CIs for rank correlations |
+| `regression` | OLS simple/polynomial/multiple: classical and optional HC3 robust SE, scaled-design condition estimate, leverage, studentized residuals, Cook's distance, t/p, R²/adj-R² and prediction intervals |
+| `logistic_regression` | One-feature logistic regression with line-searched Newton fitting, convergence/separation diagnostics, and Wald or profile-likelihood coefficient and odds-ratio CIs |
+| `multivariate_logistic_regression` | Multivariable binary logistic regression with Wald coefficient and odds-ratio CIs |
+| `uncertainty` | First-order measurement uncertainty propagation through an expression; independent inputs or supplied covariance |
+| `agreement` | Bland-Altman bias and limits of agreement, or one-way random single-measure ICC(1,1) |
+| `meta_analysis` | Inverse-variance fixed or random-effects pooling; DerSimonian-Laird tau², Q, I², normal confidence interval, and random-effects prediction interval. Caller supplies study estimates and standard errors. |
+| `diagnostic` | Sensitivity, specificity, PPV, NPV, accuracy and Wilson intervals from TP/FP/FN/TN; empirical ROC curve and trapezoidal AUC from binary labels and scores. |
+| `count_regression` | Poisson and NB2 log-link regression for count outcomes, optional log exposure offset, incidence-rate ratios and Wald intervals. NB2 alpha is supplied by the caller and held fixed. |
+| `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Kruskal–Wallis and Friedman with Dunn/Wilcoxon post-hoc comparisons adjusted by Holm/BH, Mann–Whitney, Wilcoxon, CIs and effect sizes |
+| `power_analysis` | Normal-approximation power or required sample size for one/two-sample mean, paired mean, and one/two-proportion tests |
+| `survival` | Kaplan-Meier survival curves and median with log-log Greenwood CIs, log-rank test, binary-group Cox hazard ratio |
+| `multiple_testing` | Holm family-wise error and Benjamini-Hochberg false-discovery-rate p-value adjustments |
 | `timeseries` | Deltas, percent changes, rolling mean/median/SD, EMA, CAGR, compound projection, linear & moving-average forecasts, autocorrelation, index rebasing |
 | `bayes` | Bayes theorem, posterior-odds updating, Beta-binomial posterior + credible interval + predictive, Bayes factor, naive Bayes (categorical + Gaussian) |
 | `algebra` | Polynomial simplify/factor/solve (exact rational + numeric), linear systems, determinant/inverse/rank, matrix multiply, compose, derivative/integral, rational-expression simplification |
 | `dates` | Strict-ISO date/datetime diff & add (month-end clamp), business days with holidays, age, weekday, duration breakdown — reference dates are inputs, never "now"; fixed offsets only, no named zones/DST |
-| `units` | Conversion across length, mass, volume, area, speed, time, data (SI vs IEC), energy, pressure, temperature |
+| `units` | Conversion across length, mass, volume, area, speed, time, data (SI vs IEC), energy, pressure, temperature; plus dimensional analysis — `dimension`/`dimensional_check`/`quantity` parse compound units (`kg*m/s^2`, `N`, `kWh`), do quantity arithmetic, and refuse mismatched dimensions on add/sub/compare |
 | `currency` | Conversion at a caller-supplied rate (echoed with source/date, never fetched), formatting with ISO minor units, exact-cent bill splitting with tip/tax, compound growth, loan payment, NPV, IRR |
-| `compare` | Absolute/relative/symmetric differences, ratio & fold change; Wilson & Clopper–Pearson proportion CIs; odds/risk ratios with CIs + Fisher exact; Poisson rate CI; Fisher-z correlation CI; mean-difference CI; Theil–Sen & weighted regression |
+| `compare` | Absolute/relative/symmetric differences, ratio & fold change; Wilson & Clopper–Pearson proportion CIs; odds/risk ratios with CIs + Fisher exact; risk difference with NNT/NNH; Poisson rate CI; Fisher-z correlation CI; mean-difference CI; Theil–Sen & weighted regression |
 | `physics` | General physics (SI, op selects equation): kinematics/SUVAT, projectile, dynamics/friction/incline, energy/work/power, momentum/collisions, rotation/inertia/rolling, gravitation/orbits/escape, fluids (hydrostatic/buoyancy/Bernoulli/Poiseuille), SHM, thermo (ideal gas, Carnot, adiabatic), waves/Doppler/standing waves, optics (Snell, lens/mirror, diffraction), electricity/magnetism, AC circuits/resonance |
 | `quantum_astro` | Quantum basics (photon E=hf, de Broglie, uncertainty, Bohr/Rydberg, blackbody/Wien/Stefan-Boltzmann, photoelectric, Compton), relativity (gamma, dilation/contraction, E²=(pc)²+(mc²)², velocity addition, Doppler), astronomy (Kepler, vis-viva, magnitudes/distance modulus, parallax, Hubble, Schwarzschild, Roche/Hill, synodic, angular size, stellar L/R/T); CODATA/IAU constants labelled |
 | `advanced_math` | Numeric calculus on expressions (derivative, adaptive-Simpson integral, root-finding, extrema, limits, Taylor, series, ODE RK4 — approximations labelled with method/error), vectors, complex numbers, triangle/geometry/trig, eigenvalues, least squares, interpolation |
@@ -102,15 +136,39 @@ signatures, so they always match the callable surface.
 | `signal` | DFT/FFT, windows, PSD, convolution/correlation, smoothing, peak detection, FIR filtering/design |
 | `optimization` | Nelder-Mead, bounded/gradient optimization, nonlinear least squares, linear programming, convergence diagnostics |
 | `plot` | Deterministic SVG line/scatter/bar/histogram/function plots plus underlying data and normalized spec |
-| `symbolic` | Optional SymPy extra: simplify/expand/factor/solve/differentiate/integrate/limit/series/substitute/LaTeX; AST allowlist (never eval/sympify), isolated timeout, honest unavailable without `requirements-symbolic.txt` |
+| `symbolic` | Optional SymPy extra: simplify/expand/factor/solve/differentiate/integrate/limit/series/substitute/apart/together/cancel/trigsimp/roots/summation/product/dsolve (exact ODEs with initial conditions)/LaTeX; AST allowlist (never eval/sympify), isolated timeout, honest unavailable without `requirements-symbolic.txt` |
 | `board_template` | Deterministic SQL templates for a task-board table (`tasks`: status/assignee/project/created_at) plus the exact command for your own read-only board-query tool |
 | `board_stats` | Verbatim board counts/percents/deltas from caller-supplied counts or rows; stage sums are checked against the total — a mismatch is an error, never adjusted |
 | `format_number` | Deterministic formatting: digits, rounding mode, thousands separators, percent |
+| `batch` | Chained calls in one request: steps run server-side in order and arguments may reference earlier results as `{"$ref": "step_id.result"}`, so intermediates never pass through the model; `on_error` stop/continue, dependents of a failed step are skipped, never fed placeholders |
+
+<!-- END GENERATED: tools -->
+
+Every tool's `tools/list` description ends with a worked `Example:`
+call; the examples are executed by the test suite, so they cannot
+silently rot.
 
 Conventions: quantiles are type-7 linear interpolation; sample
-variance/SD use n−1 and are labelled; Mann–Whitney/Wilcoxon p-values
-use the normal approximation (labelled in output); every
-approximation is labelled as such in the result.
+variance/SD use n−1 and are labelled; small-sample Mann–Whitney and
+Wilcoxon use exact permutations when within the cap, otherwise a labelled
+normal approximation. Rank-correlation permutation tests enumerate all
+orders through n=8, then use seeded Monte Carlo with a plus-one correction;
+results report resample count, seed, work units, and the work limit. Bootstrap
+CIs report requested, valid, and invalid resample counts and support percentile
+or BCa via `ci_method`; resampling is capped at five million work units.
+Inputs must be finite; missing/non-finite values are rejected. Constant inputs,
+insufficient samples, all-tied ranks, and singular designs return explicit
+errors. Spearman uses midranks for ties; Kendall uses tau-b and tie-corrected
+asymptotic variance. Logistic `ci_method="profile"` computes profile
+likelihood intervals for both coefficients; Wald remains the default. OLS
+reports a column-scaled infinity-norm condition estimate and per-row leverage,
+studentized residual, and Cook's distance diagnostics. Kruskal–Wallis post-hoc
+tests use Dunn's rank comparison; Friedman post-hoc tests use paired Wilcoxon,
+with all pairwise p-values adjusted by Holm or Benjamini–Hochberg. Linear HC3
+tests use a t reference with residual degrees of freedom. Logistic Wald
+intervals use a normal approximation; profile intervals use a likelihood-ratio
+cutoff from a chi-square distribution with one degree of freedom.
+Every approximation is labelled in the result.
 
 ## Examples
 
@@ -151,10 +209,39 @@ approximation is labelled as such in the result.
  "from_code": "USD", "to_code": "EUR"}
 // -> {"result": 92.0, "exact": "92.00", "formatted": "€92.00 EUR"}
 
+// Batch: chain server-side, intermediates never pass through the model
+// POST /v1/tools/batch
+{"steps": [
+  {"id": "d", "tool": "describe", "arguments": {"values": [1, 2, 3, 4]}},
+  {"id": "p", "tool": "percent_ratio",
+   "arguments": {"op": "percent_of", "a": {"$ref": "d.mean"}, "b": 10}}]}
+// -> both results + formatted lines; on_error: "stop" (default) | "continue"
+
+// Dimensional analysis: units that check themselves
+// POST /v1/tools/units
+{"op": "quantity", "operation": "mul",
+ "a": {"value": 2, "unit": "kg"}, "b": {"value": 3, "unit": "m/s^2"},
+ "to_unit": "N"}   // -> "2.0 kg * 3.0 m/s^2 = 6.0 N"; m + s is an error
+
 // Compare: every flavour of "how different", in one call
 // POST /v1/tools/compare
 {"op": "diff", "a": 80, "b": 100, "digits": 1}
 // -> difference 20, relative +25.0%, symmetric 22.2%, ratio/fold 1.25
+
+// Measurement uncertainty: first-order propagation, independent inputs
+// POST /v1/tools/uncertainty
+{"expression": "x*y", "values": {"x": 2, "y": 3},
+ "uncertainties": {"x": 0.1, "y": 0.2}}
+// -> result 6, standard uncertainty 0.5
+
+// Method agreement: paired bias and limits of agreement
+// POST /v1/tools/agreement
+{"op": "bland_altman", "a": [1, 2, 3, 4], "b": [1.1, 2.1, 2.9, 4.2]}
+
+// Multiple predictors in binary logistic regression
+// POST /v1/tools/multivariate_logistic_regression
+{"x": [[0,0],[0,1],[0,2],[1,0],[1,1],[1,2],[2,0],[2,1],[2,2]],
+ "y": [0,0,0,0,0,1,1,0,1]}
 ```
 
 ## Configuration
@@ -162,18 +249,24 @@ approximation is labelled as such in the result.
 | Env var | Default | Meaning |
 |---|---|---|
 | `PORT` | `8080` | HTTP listen port |
-| `STATS_MCP_HOST` | `127.0.0.1` | HTTP listen address. Set `0.0.0.0` only behind a trusted network boundary; Docker sets this inside the container so published ports work. |
-| `STATS_MCP_TOKENS_FILE` | unset (open) | Path to JSON `{client_name: {"token": "..."}}`; when set, every POST needs `Authorization: Bearer <token>` (constant-time compare) |
+| `STATS_MCP_HOST` | `127.0.0.1` | HTTP listen address. A non-loopback bind requires auth (below) or explicit `STATS_MCP_ALLOW_UNAUTHENTICATED=1` |
+| `STATS_MCP_TOKEN` | unset | Single bearer token; every POST needs `Authorization: Bearer <token>` |
+| `STATS_MCP_TOKENS_FILE` | unset | Path to JSON `{client_name: {"token": "..."}}` for per-client bearer tokens (constant-time compare) |
+| `STATS_MCP_ALLOW_UNAUTHENTICATED` | `0` | Explicit opt-out: allow a non-loopback bind with no token (trusted proxy/network only) |
 | `STATS_MCP_BOARDS` | `default` | Comma-separated allowlist of board names for the board tools |
 | `BOARD_QUERY_CMD` | `board-query` | Command name printed in `board_template` output |
 | `STATS_MCP_TIMEOUT_SEC` | `35` | Per-tool worker-process timeout; timed-out workers are killed |
-| `STATS_MCP_CONCURRENCY` | `8` | Max concurrent tool workers |
-| `STATS_MCP_MAX_CONNECTIONS` | `32` | Max simultaneous HTTP connections |
-| `STATS_MCP_MEMORY_MB` | `512` | Best-effort per-worker address-space cap on platforms that support lowering `RLIMIT_AS`; timeout and input limits apply everywhere |
+| `STATS_MCP_CONCURRENCY` | `8` | Max concurrent tool workers (1–64; invalid values fail startup with a clear error) |
+| `STATS_MCP_HTTP_CONCURRENCY` | `32` | Max concurrent HTTP connections; excess gets `503` |
+| `STATS_MCP_READ_TIMEOUT_SEC` | `10` | Deadline for reading a request body; slow/incomplete bodies get `408` |
+| `STATS_MCP_MEMORY_MB` | `512` | Per-worker address-space cap |
 | `BOARD_QUERY_BIN` | unset (no execution) | If set, `board_stats` may execute this binary (argv only, no shell, 5s timeout) to fetch board rows. It must be your own read-only query tool accepting `--json --board <board> "<sql>"` and printing JSON rows. This server never holds database credentials. |
 
-**Security:** with no tokens file the server is unauthenticated —
-the default bind and Docker port mapping are localhost-only. Configure bearer tokens and terminate TLS at a trusted proxy before exposing it beyond localhost. Board execution is
+**Security:** HTTP binds loopback by default, and a non-loopback
+bind refuses to start without a bearer token unless you explicitly
+set `STATS_MCP_ALLOW_UNAUTHENTICATED=1`. Invalid configuration
+(port, concurrency, timeouts, token file) fails fast at startup
+with a clear error. Board execution is
 off unless you explicitly configure `BOARD_QUERY_BIN`. See
 [SECURITY.md](SECURITY.md).
 
@@ -192,7 +285,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 433 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 549 known-value tests
 ```
 
 Tests pin special functions and statistics against independently

@@ -1,0 +1,32 @@
+{
+    "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+    "description": "Dependency auto-maintenance. The compute core is stdlib-only, so the only moving parts are GitHub Actions versions and the optional sympy extra / hatchling build backend. Gitea is the source of truth and force-mirrors to GitHub, so update PRs must land in Gitea (self-hosted Renovate) or be cherry-picked there; a PR merged only on GitHub is overwritten by the next mirror sync. No automerge: every bump goes through the test gate like any other change.",
+    "extends": [
+        "config:recommended"
+    ],
+    "labels": [
+        "dependencies"
+    ],
+    "packageRules": [
+        {
+            "description": "Group all Actions bumps into one weekly PR",
+            "groupName": "github actions",
+            "matchManagers": [
+                "github-actions"
+            ]
+        },
+        {
+            "description": "Group Python packaging bumps (sympy extra, hatchling)",
+            "groupName": "python packaging",
+            "matchManagers": [
+                "pep621",
+                "pip_requirements"
+            ]
+        }
+    ],
+    "prConcurrentLimit": 3,
+    "schedule": [
+        "before 6am on Monday"
+    ],
+    "timezone": "America/Los_Angeles"
+}

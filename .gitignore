@@ -3,3 +3,5 @@ __pycache__/
 tokens.json
 .env
 .venv/
+dist/
+*.egg-info/
