@@ -55,7 +55,15 @@ python3 server.py --stdio    # newline-delimited JSON-RPC on stdio
 python3 -m unittest discover -p 'test_*.py' -v
 ```
 
-Or with Docker:
+Or with Docker — prebuilt images are published on every push to
+`main` to GitHub Packages and DockerHub:
+
+```sh
+docker pull ghcr.io/ncdlabs/stats-mcp:latest
+# or: docker pull ncdlabs/stats-mcp:latest
+```
+
+Or build it yourself:
 
 ```sh
 docker build -t stats-mcp .
@@ -285,7 +293,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 546 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 553 known-value tests
 ```
 
 Tests pin special functions and statistics against independently

@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Known-value tests. Run: python3 -m unittest test_stats -v"""
+import http.client
 import json
 import math
+import os
+import tempfile
+import threading
 import unittest
+from unittest.mock import patch
+from http.server import HTTPServer
 
 import algebra
 import board
@@ -584,6 +590,49 @@ class Server(unittest.TestCase):
             "method": "tools/call", "id": 3,
             "params": {"name": "evaluate", "arguments": {"expression": "1/0"}}})
         self.assertTrue(obj["result"]["isError"])
+
+    def test_tool_worker_round_trip(self):
+        result = server.call_tool("evaluate", {"expression": "1+2"})
+        self.assertEqual(result["exact"], "3")
+
+    def test_http_rejects_malformed_json_as_bad_request(self):
+        config = server.Config(host="127.0.0.1", port=0)
+        httpd = server.make_server(config)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port)
+            conn.request("POST", "/mcp", body="{", headers={"Content-Length": "1"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 400)
+            self.assertIn("invalid JSON", response.read().decode())
+            conn.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_docker_copies_all_python_modules(self):
+        with open("Dockerfile", encoding="utf-8") as dockerfile:
+            self.assertIn("COPY *.py ./", dockerfile.read())
+
+    def test_rpc_invalid_inputs_return_json_rpc_errors(self):
+        _, obj = server.handle_rpc([])
+        self.assertEqual(obj["error"]["code"], -32600)
+        _, obj = server.handle_rpc({"method": "tools/list", "params": []})
+        self.assertEqual(obj["error"]["code"], -32602)
+
+    def test_worker_configuration_rejects_non_finite_timeout(self):
+        with patch.dict(os.environ, {"STATS_MCP_TIMEOUT_SEC": "nan"}, clear=False):
+            with self.assertRaisesRegex(server.ConfigError, "expected a number"):
+                server.load_config(os.environ)
+
+    def test_empty_token_file_does_not_disable_auth(self):
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as token_file:
+            token_file.write("{}")
+            token_file.flush()
+            with patch.dict(os.environ, {"STATS_MCP_TOKENS_FILE": token_file.name}, clear=False):
+                with self.assertRaisesRegex(server.ConfigError, "non-empty"):
+                    server.load_config(os.environ)
 
 
 class Formatting(unittest.TestCase):

@@ -1,0 +1,180 @@
+name: Docker
+
+# Build the Stats MCP image and publish it to GitHub Packages (GHCR)
+# and DockerHub. This workflow lives in .github/workflows so it runs
+# on the public GitHub mirror (ncdlabs/stats-mcp), where GITHUB_TOKEN
+# can push to GHCR; the private Gitea repo uses .gitea/workflows and
+# never runs this file.
+#
+# Images:
+#   ghcr.io/ncdlabs/stats-mcp:{latest,<version>,sha-<short>}
+#   docker.io/<DOCKERHUB_USERNAME>/stats-mcp:{latest,<version>,sha-<short>}
+#
+# DockerHub needs two repository (or org) secrets on GitHub:
+#   DOCKERHUB_USERNAME  DockerHub user/org that owns the image
+#   DOCKERHUB_TOKEN     DockerHub access token with write scope
+# Until they exist the DockerHub login/push is skipped with a loud
+# warning and GHCR still publishes; add the secrets and re-run this
+# workflow (Actions > Docker > Run workflow) to publish to DockerHub.
+#
+# Pull requests build (and smoke-test) the image but never push.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: Run tests before building
+        type: boolean
+        default: true
+      deploy:
+        description: Publish images (off = build + smoke only)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test (docker gate)
+    if: github.event_name != 'workflow_dispatch' || inputs.tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run tests
+        run: python -m unittest discover -p 'test_*.py'
+      - name: Smoke test stdio transport
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"269/425*100","digits":1}}}' \
+            | python server.py --stdio | grep -q '63.3'
+
+  docker:
+    name: Build and publish image
+    needs: test
+    if: >-
+      always() &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      PUSH: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.deploy) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image tags
+        id: tags
+        env:
+          DOCKERHUB_TOKEN_SET: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+        run: |
+          python3 - <<'EOF'
+          import os
+          import tomllib
+
+          with open("pyproject.toml", "rb") as fh:
+              version = tomllib.load(fh)["project"]["version"]
+          sha = os.environ["GITHUB_SHA"][:7]
+          ref = os.environ.get("GITHUB_REF", "")
+          names = ["latest", version, f"sha-{sha}"]
+          if ref.startswith("refs/tags/v"):
+              names.append(ref.removeprefix("refs/tags/"))
+          images = ["ghcr.io/ncdlabs/stats-mcp"]
+          hub_user = os.environ.get("DOCKERHUB_USERNAME", "").strip()
+          hub_token = os.environ.get("DOCKERHUB_TOKEN_SET") == "true"
+          if hub_user and hub_token:
+              images.append(f"docker.io/{hub_user}/stats-mcp")
+          elif os.environ.get("PUSH") == "true":
+              print("::warning title=DockerHub skipped::DOCKERHUB_USERNAME / "
+                    "DOCKERHUB_TOKEN secrets are not set on this repository, "
+                    "so only GHCR will be published. Add both secrets and "
+                    "re-run the Docker workflow to publish to DockerHub.")
+          tags = [f"{image}:{name}" for image in images for name in names]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("tags<<TAGS_EOF\n" + "\n".join(tags) + "\nTAGS_EOF\n")
+              fh.write(f"version={version}\n")
+              fh.write(f"dockerhub={'true' if len(images) > 1 else 'false'}\n")
+          print("\n".join(tags))
+          EOF
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image (smoke candidate)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: stats-mcp:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test image
+        run: |
+          docker run -d --name stats-mcp-smoke -p 8080:8080 \
+            -e STATS_MCP_TOKEN=ci-smoke-token stats-mcp:smoke
+          trap 'docker logs stats-mcp-smoke || true; docker rm -f stats-mcp-smoke || true' EXIT
+          ok=""
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz; then ok=1; break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' stats-mcp-smoke)" != "true" ]; then
+              echo "container exited early"; exit 1
+            fi
+            sleep 1
+          done
+          [ -n "$ok" ] || { echo "healthz never came up"; curl -sS -i http://127.0.0.1:8080/healthz || true; exit 1; }
+          echo
+          curl -fsS http://127.0.0.1:8080/v1/tools/evaluate \
+            -H 'Authorization: Bearer ci-smoke-token' \
+            -H 'Content-Type: application/json' \
+            -d '{"expression": "269/425*100", "digits": 1}' | tee /tmp/eval.json
+          grep -q '63.3' /tmp/eval.json
+          # Bundled setuptools 70.3.0 is CVE-flagged and unused; the
+          # Dockerfile removes it, so it must not be importable.
+          docker run --rm --entrypoint python3 stats-mcp:smoke -c \
+            "import importlib.util, sys; sys.exit(importlib.util.find_spec('setuptools') is not None)"
+
+      - name: Log in to GHCR
+        if: env.PUSH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to DockerHub
+        if: env.PUSH == 'true' && steps.tags.outputs.dockerhub == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        if: env.PUSH == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=Stats MCP
+            org.opencontainers.image.description=Deterministic science and math MCP for AI agents
+            org.opencontainers.image.source=https://github.com/ncdlabs/stats-mcp
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
