@@ -6,6 +6,16 @@ versioning is [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-31
+
+### Changed
+- **Breaking discovery change:** MCP `tools/list` now defaults to 15 domain-focused tools rather than listing each direct operation tool. Set `STATS_MCP_DISCOVERY_PROFILE=legacy` for the full 42-name catalog. Existing direct MCP calls, REST paths and batch tool names still work.
+- The discovered tool schemas now describe validated inputs, operation selectors, useful outputs, annotations and executable examples without falsely closing variadic operation inputs. Canonical selectors distinguish signal processing from optimization; the original direct aliases are preserved.
+
+### Added
+- Deterministic PCA and k-means, Gaussian random-intercept mixed-effects regression (ML/REML), autoregressive forecasts, and seasonal decomposition/forecasting without new runtime dependencies.
+- A development-only schema audit validates published examples and successful real test calls against JSON Schema Draft 2020-12 in both discovery modes.
+
 ### Added
 - README tool table is generated from the `TOOLS` registry
   (`scripts/update_readme_tools.py`): membership, order, and count

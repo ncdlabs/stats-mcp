@@ -10,6 +10,7 @@ the same metadata can be tested before it is wired into a transport.
 from __future__ import annotations
 
 import inspect
+from copy import deepcopy
 from typing import Any
 
 
@@ -222,6 +223,208 @@ TOOL_METADATA["signal_analysis"]["avoid"] = (
     "Use chemistry for chemical formula/stoichiometry operations; this tool handles signal transforms and optimization.")
 
 
+# Corrected operation contracts.  Dispatch tables are authoritative: do not
+# advertise guessed aliases, or reject a supported value solely to make a
+# schema appear more specific.  Variadic tools validate their own inputs.
+def _prop(name, field, description, typ="number", **kwargs):
+    TOOL_METADATA[name]["properties"][field] = _p(description, typ, **kwargs)
+
+
+def _enum(name, field, values):
+    TOOL_METADATA[name]["properties"][field]["enum"] = list(values)
+
+
+_ROUNDING["enum"] = ["half_even", "half_up", "down", "up"]
+_enum("arithmetic", "op", "add subtract multiply divide modulo floor_divide power root log_base gcd lcm comb perm hypot atan2 min max average difference sum product mean sqrt cbrt square cube reciprocal abs floor ceil trunc exp ln log10 log2 factorial gamma sin cos tan asin acos atan sinh cosh tanh degrees radians is_prime prime_factors to_fraction continued_fraction scientific".split())
+_enum("hypothesis", "test", "t_one_sample mean_ci median_ci variance_ci sd_ci t_two_sample t_welch t_paired z_one_sample proportion_z proportion_ci chi_square_gof chi_square_independence kruskal_wallis friedman anova_oneway mann_whitney wilcoxon sample_size_mean sample_size_proportion".split())
+_enum("algebra", "op", "add subtract multiply divide compose definite_integral_poly derivative determinant evaluate_poly expand factor function_value integral inverse_linear inverse_matrix matrix_multiply rank simplify simplify_rational solve solve_system".split())
+_enum("multiple_testing", "method", ["holm", "bh", "benjamini-hochberg", "benjamini_hochberg"])
+_enum("count_regression", "family", ["poisson", "negative_binomial"])
+_enum("dates", "op", ["diff", "add", "business_days", "add_business_days", "age", "weekday", "duration", "parse", "format"])
+_enum("compare", "method", ["wilson", "clopper_pearson", "welch", "pooled"])
+_enum("correlation", "p_method", ["asymptotic", "permutation"])
+_enum("timeseries", "op", "deltas percent_changes rolling_mean rolling_median rolling_sd ema cagr compound_projection linear_forecast moving_average_forecast autocorrelation rebase_index summary".split())
+_enum("units", "operation", ["add", "sub", "mul", "div", "pow", "sqrt", "compare"])
+for field in ("a", "b"):
+    TOOL_METADATA["units"]["properties"][field] = {
+        "type": "object", "description": "Quantity operand: finite value and dimensional unit expression.",
+        "properties": {"value": _p("Numeric quantity magnitude."), "unit": _p("Physical unit expression, e.g. kg*m/s^2.", "string")},
+        "required": ["value", "unit"], "additionalProperties": False}
+_prop("regression", "predict", "Scalar predictor for simple/polynomial OLS, or a single numeric feature row for multiple OLS.", ["number", "array"], items={"type": "number"})
+_prop("logistic_regression", "predict", "Single numeric predictor for probability prediction.")
+_prop("multivariate_logistic_regression", "predict", "One numeric feature row matching the fitted predictor count.", "array", items={"type": "number"})
+_prop("bayes", "evidence", "Ordered nonnegative likelihood ratios for posterior_odds.", "array", items={"type": "number", "minimum": 0})
+_prop("bayes", "features", "Nonempty feature-name/value mapping for classification; numeric features use Gaussian likelihood, categorical strings use Laplace smoothing.", "object")
+_prop("bayes", "training", "Labeled examples with label and features mapping; at least two rows for naive_bayes.", "array", items={"type": "object", "properties": {"label": {"description": "Class label."}, "features": {"type": "object"}}, "required": ["label", "features"]})
+for field in ("amount", "rate", "total", "tip_percent", "tax_percent"):
+    TOOL_METADATA["currency"]["properties"][field]["type"] = ["number", "string"]
+    TOOL_METADATA["currency"]["properties"][field]["description"] += " Decimal strings are accepted for exact conversion/splitting."
+_prop("plot", "spec", "Chart specification object or chart kind string (line, scatter, bar, histogram, function).", ["object", "string"])
+_prop("plot", "kind", "Chart kind when supplying a flat chart specification.", "string", enum=["line", "scatter", "bar", "histogram", "function"])
+_prop("plot", "series", "Series objects containing values, points or a function expression, depending on chart kind.", "array", items={"type": "object"})
+_prop("plot", "values", "Numeric values for histogram or bar charts.", "array", items={"type": "number"})
+_prop("plot", "categories", "Labels for categorical bars.", "array", items={"type": "string"})
+_prop("plot", "bins", "Histogram bin count or explicit numeric bin boundaries.", ["integer", "array"], items={"type": "number"})
+TOOL_METADATA["batch"]["properties"]["steps"]["items"]["required"] = ["tool", "arguments"]
+TOOL_METADATA["batch"]["properties"]["steps"]["description"] += " Optional id defaults to the step's position-derived identifier."
+TOOL_METADATA["time_analysis"]["description"] = "Canonical time-analysis entry point for chronological series transforms, time-series models and calendar arithmetic."
+TOOL_METADATA["time_analysis"]["usage"] = "Choose timeseries for deterministic transforms, timeseries_model for forecasts/decomposition, or dates for calendar arithmetic; survival is in inferential_statistics."
+TOOL_METADATA["time_analysis"]["properties"]["tool"]["enum"] = ["timeseries", "dates", "timeseries_model"]
+TOOL_METADATA["mixed_effects_regression"]["usage"] = TOOL_METADATA["mixed_effects_regression"]["usage"].replace("regression_analysis", "regression")
+TOOL_METADATA["regression"]["usage"] = "Use for continuous outcomes; logistic_regression models a binary outcome with one predictor, multivariate_logistic_regression with several predictors."
+TOOL_METADATA["arithmetic"]["op_requirements"] = {"add/subtract/multiply/divide/power/root/log_base/modulo/floor_divide/comb/perm/hypot/atan2/average/difference": "a and b", "sqrt/cbrt/square/cube/reciprocal/abs/floor/ceil/trunc/exp/ln/log10/log2/factorial/gamma/sin/cos/tan/asin/acos/atan/sinh/cosh/tanh/degrees/radians/is_prime/prime_factors/to_fraction/continued_fraction/scientific": "a", "sum/product/mean": "values"}
+TOOL_METADATA["unsupervised"]["op_requirements"] = {"kmeans": "x and k"}
+TOOL_METADATA["timeseries_model"]["op_requirements"] = {"ar_forecast": "values and order", "seasonal_decompose/seasonal_forecast": "values and period"}
+TOOL_METADATA["bayes"]["op_requirements"] = {"posterior_odds": "prior and evidence", "beta_binomial": "successes and trials", "bayes_factor": "likelihood_true and likelihood_false", "naive_bayes": "training and features"}
+
+# Dispatched scientific operations accept different keys and shapes.  Describe
+# common, verified parameters and keep unknown operation-specific keys open
+# rather than falsely reject documented valid calls; the dispatcher validates
+# each operation's exact domain and rejects unsupported arguments.
+_VARIADIC = {"physics", "quantum_astro", "advanced_math", "compsci", "exact", "chemistry", "signal", "optimization", "plot", "symbolic"}
+for _name in _VARIADIC:
+    TOOL_METADATA[_name]["usage"] += " Operation-specific fields are validated by the dispatcher; see SPEC.md for the full parameter contract."
+
+# Exact arithmetic accepts decimal, rational and integer text, including
+# operation aliases normalized by its dispatcher.
+for field in ("a", "b", "n"):
+    TOOL_METADATA["exact"]["properties"][field]["type"] = ["number", "string"]
+    TOOL_METADATA["exact"]["properties"][field]["description"] += " Exact numeric strings are supported."
+_prop("exact", "values", "Exact operands supplied as JSON numbers or numeric/rational strings.", "array", items={"type": ["number", "string"]})
+_prop("exact", "digits", "Requested decimal display precision, up to 2000 digits.", "integer", minimum=0, maximum=2000)
+try:
+    _enum("exact", "op", sorted(set(_exact._OPS) | set(_exact._ALIASES)))
+    _enum("compsci", "op", sorted(set(_compsci._OPS) | set(_compsci._ALIASES)))
+    _enum("optimization", "op", sorted(_signal_opt._OPS))
+except NameError:  # pragma: no cover - import failure is reported by server
+    pass
+# Exact accepts hyphen/space/case aliases too; list canonical identifiers in
+# descriptions but permit the dispatcher to normalize other spellings.
+for _name in ("exact", "compsci"):
+    _ops = TOOL_METADATA[_name]["properties"]["op"]
+    _ops["description"] += " Supported identifiers: " + ", ".join(_ops["enum"]) + ". The dispatcher normalizes supported aliases."
+    _ops.pop("enum")
+for field in ("x", "u", "v"):
+    TOOL_METADATA["advanced_math"]["properties"][field]["type"] = ["number", "array"]
+    TOOL_METADATA["advanced_math"]["properties"][field]["description"] += " Numeric vector/array for operations that require one."
+_prop("advanced_math", "z", "Complex operand as number, [real, imag], or object with real/imag.", ["number", "array", "object"])
+_prop("advanced_math", "w", "Second vector or complex operand as appropriate for op.", ["number", "array", "object"])
+_prop("advanced_math", "point", "Evaluation point; numeric or symbolic infinity where supported.", ["number", "string"])
+_prop("advanced_math", "points", "Numeric coordinate rows for geometry/interpolation.", "array")
+_prop("optimization", "x0", "Initial point; a scalar for one-variable optimization, or a numeric vector.", ["number", "array"])
+# Actual LP coefficient names, rather than the non-existent generic A field.
+TOOL_METADATA["optimization"]["properties"].pop("A", None)
+for field in ("A_ub", "A_eq"):
+    _prop("optimization", field, "Linear constraint coefficient rows (inequality or equality, respectively).", "array", items=_NUMS)
+for field in ("b_ub", "b_eq"):
+    _prop("optimization", field, "Linear constraint right-hand-side values.", "array", items={"type": "number"})
+_prop("chemistry", "reactants", "Reactant species list; formula strings or objects with formula, coefficient and operation-specific amounts/concentrations.", "array", items={"type": ["string", "object"]})
+_prop("chemistry", "products", "Product species list; formula strings or species objects depending on operation.", "array", items={"type": ["string", "object"]})
+_prop("chemistry", "composition", "Mapping of element symbols to atom counts.", "object")
+_prop("chemistry", "composition_percent", "Mapping of element symbols to mass percentages.", "object")
+_prop("chemistry", "symbol", "Case-sensitive chemical element symbol.", "string")
+_prop("chemistry", "name", "Element name or physical constant name, depending on operation.", "string")
+_prop("chemistry", "atomic_number", "Atomic number of element to look up.", "integer", minimum=1, maximum=118)
+_prop("chemistry", "query", "Search text for element lookup.", "string")
+_prop("chemistry", "concentration_mol_per_l", "Molar concentration in mol/L.")
+_prop("chemistry", "temperature_k", "Absolute temperature in kelvin.")
+_prop("chemistry", "pressure_pa", "Pressure in pascals.")
+_prop("chemistry", "molar_mass_g_per_mol", "Molar mass in grams per mole.")
+_prop("chemistry", "particles", "Number of particles for amount conversion.")
+_prop("symbolic", "equations", "List of equations for solving a system.", "array", items={"type": "string"})
+_prop("symbolic", "variables", "Variable names for a system of equations.", "array", items={"type": "string"})
+_prop("symbolic", "order", "Differentiation or series order.", "integer", minimum=0)
+_prop("symbolic", "point", "Limit or expansion point as a number or supported symbolic expression.", ["number", "string"])
+
+_prop("signal", "window", "Named spectral window, null for no window, or positive integer smoothing window size.", ["string", "integer", "null"])
+for _field in ("values", "x", "y"):
+    _prop("signal", _field, "Ordered signal samples; complex transforms also accept real/imag objects or pairs.", "array", items={"type": ["number", "array", "object"]})
+# The public direct signal/optimization names historically accept the same
+# dispatcher operations. Canonical selector schemas partition them below;
+# retain the full set for direct legacy clients.
+_SIGNAL_OPS = {"dft", "fft", "idft", "ifft", "window", "apply_window", "psd", "periodogram", "welch", "convolution", "convolve", "correlation", "autocorrelation", "smoothing", "smooth", "peaks", "find_peaks", "fir_bandpass", "fir_bandstop", "fir_design", "fir_highpass", "fir_lowpass", "fir_filter", "apply_fir", "frequency_response"}
+try:
+    _OPTIMIZATION_OPS = set(_signal_opt._OPS) - _SIGNAL_OPS
+except NameError:  # pragma: no cover
+    _OPTIMIZATION_OPS = set()
+CANONICAL_OPERATION_ENUMS = {"signal": sorted(_SIGNAL_OPS), "optimization": sorted(_OPTIMIZATION_OPS)}
+
+# Concrete operation-specific parameters for commonly used scientific calls.
+# Unlisted parameters in the full operation reference remain dispatcher-validated.
+for _name, _fields in {
+    "advanced_math": {
+        "derivative_expression": "Optional derivative expression for Newton root finding.",
+        "method": "Numerical algorithm requested by the operation.",
+        "y": "Dependent observations or polynomial-fit sample values.",
+        "p": "First coordinate vector for distance/midpoint.", "q": "Second coordinate vector.",
+        "vectors": "Input vector rows for Gram-Schmidt orthogonalization.",
+    },
+    "compsci": {"algorithm": "Algorithm or sorting method identifier.", "cidr": "IPv4 address and prefix length in CIDR notation.", "text": "Text for entropy or checksum calculations.", "f": "First complexity expression.", "g": "Second complexity expression.", "from_unit": "Source storage unit.", "to_unit": "Destination storage unit."},
+    "exact": {"operation": "Arithmetic operator name in decimal/fraction arithmetic.", "variables": "Mapping of exact variable values for decimal evaluation."},
+    "symbolic": {"side": "Limit direction as accepted by symbolic computation.", "dependent": "Dependent-variable name for an ODE.", "expr": "Alias for expression."},
+}.items():
+    for _field, _desc in _fields.items():
+        _typ = ("array" if _field in ("p", "q", "vectors", "y") else "object" if _field == "variables" else "string")
+        _prop(_name, _field, _desc, _typ)
+for _name, _fields in {
+    "advanced_math": "angle_a_deg angle_b_deg angle_c_deg angle_deg area c center d end exponent included_angle_deg max_terms n order r radius scalar side_c start steps value_at x_end y0",
+    "chemistry": "acid_concentration_mol_per_l acid_moles acid_volume_l actual_mass_g actual_moles actual_product_mass_g anode_standard_potential_v base_concentration_mol_per_l base_moles base_volume_l c1 c2 cathode_standard_potential_v decay_constant delta_g_kj_per_mol delta_h_j_per_mol delta_n_gas delta_s_j_per_mol_k delta_t_k elapsed_time electrons final_temperature_k final_volume_l fraction_remaining h_concentration_mol_per_l h_moles half_life initial_amount initial_concentration initial_concentration_mol_per_l initial_temperature_k initial_volume_l k k1 ka kb kc kp molarity_mol_per_l oh_concentration_mol_per_l oh_moles ph pka pkb poh protons rate_constant reaction_quotient remaining_amount solvent_mass_kg specific_heat_j_per_g_k standard_potential_v temperature1_k temperature2_k theoretical_mass_g theoretical_moles time total_volume_l v1_l v2_l volume_m3",
+    "compsci": "L W bandwidth_mbps data_bits disk_size disks edges frac_digits from_base hit_rate hit_time hits k latency_ms miss_penalty miss_rate misses nines parallel_percent percent prefix rtt_ms size_MB size_bytes states time_s to_base window_bytes",
+    "physics": "s u v a t v0 speed angle_deg angle_rad g height0 y0 mass_kg velocity_m_s pressure_pa volume_m3 temperature_k specific_heat_j_per_kg_k delta_t_k",
+    "quantum_astro": "angle_deg beta central_mass_kg n parallax_arcsec period1_s period2_s u_m_s v_m_s work_function_ev",
+    "exact": "base exponent index k max_denominator modulus precision x",
+}.items():
+    for _field in _fields.split():
+        _prop(_name, _field, _field.replace("_", " ") + "; numeric input for the selected operation.")
+for _field in ("actual_product_formula", "amount_unit", "element", "empirical_formula"):
+    _prop("chemistry", _field, _field.replace("_", " ") + " for the selected reaction or formula operation.", "string")
+for _field in ("source", "target"):
+    _prop("chemistry", _field, "Species object with formula, coefficient and known amount.", "object")
+_prop("chemistry", "check_balance", "Verify reactant/product stoichiometric balance before calculating.", "boolean")
+for _field in ("counts", "degrees", "probabilities"):
+    _prop("compsci", _field, _field + " supplied to the selected entropy/graph calculation.", "array", items={"type": "number"})
+for _field in ("a", "b", "value", "level", "precision"):
+    _prop("compsci", _field, "Operation-specific numeric value or text (base conversion, precision or RAID level).", ["number", "string"])
+_prop("compsci", "repetition", "Allow repetition for combinatorial counting.", "boolean")
+for _field in ("groups", "moduli", "remainders"):
+    _prop("exact", _field, "Exact integer operands, including decimal integer text, for the selected operation.", "array", items={"type": ["number", "string"]})
+for _field in ("coefficient", "radicand", "value"):
+    _prop("exact", _field, "Exact numeric operand as JSON number or decimal/rational text.", ["number", "string"])
+_prop("symbolic", "rhs", "Right-hand-side expression or numeric value in an equation.", ["string", "number"])
+_prop("symbolic", "timeout", "Maximum symbolic execution time in seconds; must be positive and at most 60.", "number", exclusiveMinimum=0, maximum=60, default=30.0)
+_prop("timeseries_model", "order", "Autoregressive order, 1..12; must leave sufficient residual degrees of freedom.", "integer", minimum=1, maximum=12)
+_prop("timeseries_model", "steps", "Forecast horizon, zero through 1000; decomposition uses zero.", "integer", minimum=0, maximum=1000, default=0)
+
+# Only actual documented result fields are typed. Fields vary by operation;
+# optional result properties deliberately do not promise undefined values.
+def _output_fields(name, **fields):
+    props = TOOL_METADATA[name]["output_schema"]["properties"]
+    for field, typ in fields.items():
+        props[field] = {"type": typ, "description": field.replace("_", " ") + " returned when applicable."}
+
+for _name, _meta_item in TOOL_METADATA.items():
+    _props = _meta_item["output_schema"]["properties"]
+    if _name not in ("evaluate", "arithmetic", "algebra", "currency", "exact"):
+        _props.pop("exact", None)
+    if _name != "plot":
+        _props.pop("svg", None)
+_output_fields("exact", exact=["boolean", "string", "null"], op="string", method="string")
+_output_fields("describe", n="integer", mean="number", median="number", variance_sample=["number", "null"], stddev_sample=["number", "null"])
+_output_fields("regression", coefficients="array", r_squared="number", diagnostics="object", prediction="object", n="integer")
+_output_fields("correlation", n="integer", p_value="number", ci=["array", "null"], method="string")
+_output_fields("logistic_regression", converged="boolean", prediction_probability="number")
+_output_fields("multivariate_logistic_regression", coefficients="array", converged="boolean", n="integer")
+_output_fields("mixed_effects_regression", fixed_effects="array", variance_components="object", fitted_values="array", conditional_fitted_values="array", converged="boolean")
+_output_fields("bayes", posterior="number", posterior_alpha="number", posterior_beta="number", credible_interval="array", posterior_odds="number", steps="array")
+_output_fields("hypothesis", p_value="number", ci="array", significant_at_alpha="boolean", n="integer")
+_output_fields("meta_analysis", ci="array", model="string")
+_output_fields("unsupervised", eigenvalues="array", components="array", scores="array", labels="array", centers="array", counts="array", inertia="number", converged="boolean")
+_output_fields("timeseries_model", model="object", diagnostics="object", method="string")
+_output_fields("plot", data="object", spec="object")
+_output_fields("board_stats", counts="object", total="integer")
+_output_fields("board_template", sql="string")
+_output_fields("batch", steps="array", total="integer")
+
 def _fallback_property(name: str, param: inspect.Parameter) -> dict[str, Any]:
     """Conservative signature fallback, used only if metadata omitted a field."""
     if name in ("digits",):
@@ -252,7 +455,7 @@ def build_schema(fn, metadata: dict[str, Any], *, name: str | None = None) -> di
     Operation-dependent fields are documented in metadata's
     ``op_requirements`` and intentionally remain optional in the flat schema.
     """
-    properties = dict(metadata.get("properties", {}))
+    properties = deepcopy(metadata.get("properties", {}))
     required = list(metadata.get("required", ()))
     sig = inspect.signature(fn)
     for param_name, param in sig.parameters.items():
@@ -263,7 +466,7 @@ def build_schema(fn, metadata: dict[str, Any], *, name: str | None = None) -> di
         if (param.default is inspect.Parameter.empty and param_name not in required):
             required.append(param_name)
     schema = {"type": "object", "properties": properties,
-              "additionalProperties": False}
+              "additionalProperties": (name in _VARIADIC or any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values()))}
     if required:
         schema["required"] = required
     if metadata.get("input_schema"):
