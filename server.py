@@ -629,16 +629,49 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle(self):
         # Bound concurrent connections; excess gets an immediate 503
-        # instead of unbounded threads.
+        # instead of unbounded work. Parse the request line and headers
+        # first: on Windows, closing a socket with unread request bytes can
+        # reset the connection and discard the overload response.
         if not self.server.http_semaphore.acquire(blocking=False):
             try:
-                body = b'{"error": "server busy: too many connections"}'
-                self.connection.sendall(
-                    b"HTTP/1.1 503 Service Unavailable\r\n"
-                    b"Content-Type: application/json\r\n"
-                    b"Retry-After: 1\r\nConnection: close\r\n"
-                    b"Content-Length: " + str(len(body)).encode() +
-                    b"\r\n\r\n" + body)
+                # Do not let slow headers create long-lived overload threads;
+                # regular accepted requests retain the configured read timeout.
+                self.connection.settimeout(min(self.config.read_timeout_sec,
+                                               0.1))
+                self.raw_requestline = self.rfile.readline(65537)
+                if not self.raw_requestline:
+                    return
+                if not self.parse_request():
+                    return
+                self.reply(503, {"error": "server busy: too many connections"},
+                           {"Retry-After": "1"})
+
+                # The overload response closes this connection. Best-effort
+                # drain a bounded, valid body after writing the response so
+                # peers see the 503 rather than a platform-specific RST. This
+                # is discard-only (no auth or body parsing) and has a short
+                # total deadline, so slow/incomplete clients cannot hold an
+                # overload thread for the normal request-read timeout.
+                # Invalid, chunked, and oversized bodies are not consumed.
+                raw_length = self.headers.get("Content-Length", "0")
+                try:
+                    length = int(raw_length, 10)
+                except ValueError:
+                    length = -1
+                if (not self.headers.get("Transfer-Encoding") and
+                        0 <= length <= 1_000_000):
+                    remaining = length
+                    drain_deadline = min(time.monotonic() + 0.05,
+                                         self._deadline)
+                    while remaining:
+                        budget = drain_deadline - time.monotonic()
+                        if budget <= 0:
+                            break
+                        self.connection.settimeout(budget)
+                        chunk = self.rfile.read1(min(remaining, 65536))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
             except OSError:
                 pass
             finally:

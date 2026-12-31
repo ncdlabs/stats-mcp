@@ -299,15 +299,38 @@ class HttpTests(unittest.TestCase):
                 daemon=True)
             first.start()
             self.assertTrue(entered.wait(10))
+            busy_body = b'{"expression":"1+1"}'
             resp = self.raw_request(
                 b"POST /v1/tools/evaluate HTTP/1.1\r\nHost: x\r\n"
                 b"Authorization: Bearer s3cret\r\n"
                 b"Content-Type: application/json\r\n"
-                # The overload handler rejects before reading the body. Keep
-                # this request complete so Windows does not reset the socket
-                # while closing it with unread request bytes.
-                b"Content-Length: 0\r\n\r\n")
+                b"Content-Length: " + str(len(busy_body)).encode() +
+                b"\r\n\r\n" + busy_body)
             self.assertIn(b" 503 ", resp.split(b"\r\n", 1)[0])
+
+            # A client that stops midway through a body still receives the
+            # overload response promptly; body draining must be bounded.
+            with socket.create_connection(("127.0.0.1", self.port),
+                                          timeout=1) as slow_body:
+                slow_body.settimeout(1)
+                slow_body.sendall(
+                    b"POST /v1/tools/evaluate HTTP/1.1\r\nHost: x\r\n"
+                    b"Authorization: Bearer s3cret\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Content-Length: 100\r\n\r\n{")
+                partial_response = slow_body.recv(4096)
+            self.assertIn(b" 503 ", partial_response.split(b"\r\n", 1)[0])
+
+            # Incomplete headers are bounded by the short overload-header
+            # timeout and do not occupy a thread for the normal body timeout.
+            slow_header_start = time.monotonic()
+            with socket.create_connection(("127.0.0.1", self.port),
+                                          timeout=1) as slow_header:
+                slow_header.settimeout(1)
+                slow_header.sendall(
+                    b"POST /v1/tools/evaluate HTTP/1.1\r\nHost: x\r\n")
+                self.assertEqual(slow_header.recv(4096), b"")
+            self.assertLess(time.monotonic() - slow_header_start, 1)
             release.set()
             first.join(10)
             self.assertEqual(results["first"][0], 200)
@@ -318,7 +341,7 @@ class HttpTests(unittest.TestCase):
 
 class DockerfileTests(unittest.TestCase):
     def test_image_contains_every_imported_local_module(self):
-        with open(os.path.join(HERE, "server.py")) as fh:
+        with open(os.path.join(HERE, "server.py"), encoding="utf-8") as fh:
             tree = ast.parse(fh.read())
         local = {f[:-3] for f in os.listdir(HERE) if f.endswith(".py")}
         imported = set()
@@ -328,7 +351,7 @@ class DockerfileTests(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
         needed = imported & local
-        with open(os.path.join(HERE, "Dockerfile")) as fh:
+        with open(os.path.join(HERE, "Dockerfile"), encoding="utf-8") as fh:
             dockerfile = fh.read()
         if "COPY *.py" not in dockerfile:
             for module in needed:
@@ -339,14 +362,14 @@ class DockerfileTests(unittest.TestCase):
         # CVE-2026-59890, GHSA-xmj3-9gf7-h52w) from pip's vendored
         # SBOM; runtime is stdlib-only, so the Dockerfile must remove
         # pip (and ensurepip) as well and assert both are gone.
-        with open(os.path.join(HERE, "Dockerfile")) as fh:
+        with open(os.path.join(HERE, "Dockerfile"), encoding="utf-8") as fh:
             dockerfile = fh.read()
         self.assertIn("pip uninstall -y setuptools wheel pip", dockerfile)
         self.assertIn("ensurepip", dockerfile)
         self.assertIn("find_spec(m)", dockerfile)
         for name in os.listdir(HERE):
             if name.endswith(".py") and not name.startswith("test_"):
-                with open(os.path.join(HERE, name)) as fh:
+                with open(os.path.join(HERE, name), encoding="utf-8") as fh:
                     self.assertNotIn("setuptools", fh.read(), name)
                     self.assertNotIn("pkg_resources", fh.read(), name)
 
