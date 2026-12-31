@@ -99,58 +99,106 @@ curl -s localhost:8080/v1/tools/evaluate \
 `POST /mcp` speaks MCP JSON-RPC (`initialize`, `ping`, `tools/list`,
 `tools/call`); `POST /v1/tools/<name>` is plain JSON in/out for
 non-MCP callers; `GET /healthz` reports liveness and the tool list.
-Tool schemas in `tools/list` are generated from the tool functions'
-signatures, so they always match the callable surface.
+MCP discovery defaults to 15 domain-focused tools with operation-specific
+schemas and examples. Set `STATS_MCP_DISCOVERY_PROFILE=legacy` to list all
+42 direct tool names instead. Existing names remain callable by MCP, REST,
+and batch clients in either profile. Each discovered MCP tool includes
+input/output schemas, safety annotations, usage guidance, alternatives, and
+a tested example; input metadata covers kwargs-based operations that Python
+signatures cannot describe.
 
 ## Tools
 
+The default MCP surface uses typed domain families to make discovery easier
+without dropping operations. Family calls send the chosen legacy tool name
+and its original arguments object, for example:
+
+```json
+{"name":"math","arguments":{"tool":"arithmetic","op":"add","a":2,"b":3}}
+```
+
+HTTP `/v1/tools/<name>` and batch steps continue to accept the original direct
+names; a full direct-name MCP listing is available with
+`STATS_MCP_DISCOVERY_PROFILE=legacy`.
+
 <!-- BEGIN GENERATED: tools (scripts/update_readme_tools.py) -->
 
-_39 tools. This table is generated from the `TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding._
+_15 canonical MCP tools. This table is generated from the `CANONICAL_TOOLS` registry in `server.py` by `scripts/update_readme_tools.py` -- do not edit its rows' membership or order by hand; CI checks it is current. Descriptions are preserved across regenerations, so enrich a new tool's row here after seeding. Default MCP discovery uses these domain families; legacy callable names remain available (see compatibility list below)._
 
 | Tool | What it does |
 |---|---|
-| `evaluate` | Safe expression evaluator (AST allowlist, no `eval`): arithmetic, powers/roots, log/exp, trig/hyperbolic (rad/deg), factorial, gcd/lcm, constants, variables; exact rational result when possible |
-| `arithmetic` | Named ops basic→advanced: power/root, log bases, combinatorics, gcd/lcm, prime test/factors, continued fractions, fraction↔decimal, scientific notation |
-| `percent_ratio` | Percent of/change, percentage points, apply-percent, ratio simplify/scale, proportion solve, rates, markup/margin, weighted average |
-| `describe` | n, sum, mean, median, mode, quartiles/IQR, percentiles, variance/SD (population + sample), MAD, skewness, kurtosis, trimmed/geometric/harmonic means, CV, SEM, z-scores, IQR outliers |
-| `distribution` | Normal, binomial, Poisson, exponential, uniform, beta, gamma, chi-square, Student t, F — pdf/pmf, cdf, sf, quantile, mean, variance |
-| `correlation` | Pearson, Spearman, Kendall tau-b, covariance; asymptotic or exact/seeded permutation p-values and Fisher-z, percentile-bootstrap, or BCa CIs for rank correlations |
-| `regression` | OLS simple/polynomial/multiple: classical and optional HC3 robust SE, scaled-design condition estimate, leverage, studentized residuals, Cook's distance, t/p, R²/adj-R² and prediction intervals |
-| `logistic_regression` | One-feature logistic regression with line-searched Newton fitting, convergence/separation diagnostics, and Wald or profile-likelihood coefficient and odds-ratio CIs |
-| `multivariate_logistic_regression` | Multivariable binary logistic regression with Wald coefficient and odds-ratio CIs |
-| `uncertainty` | First-order measurement uncertainty propagation through an expression; independent inputs or supplied covariance |
-| `agreement` | Bland-Altman bias and limits of agreement, or one-way random single-measure ICC(1,1) |
-| `meta_analysis` | Inverse-variance fixed or random-effects pooling; DerSimonian-Laird tau², Q, I², normal confidence interval, and random-effects prediction interval. Caller supplies study estimates and standard errors. |
-| `diagnostic` | Sensitivity, specificity, PPV, NPV, accuracy and Wilson intervals from TP/FP/FN/TN; empirical ROC curve and trapezoidal AUC from binary labels and scores. |
-| `count_regression` | Poisson and NB2 log-link regression for count outcomes, optional log exposure offset, incidence-rate ratios and Wald intervals. NB2 alpha is supplied by the caller and held fixed. |
-| `hypothesis` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Kruskal–Wallis and Friedman with Dunn/Wilcoxon post-hoc comparisons adjusted by Holm/BH, Mann–Whitney, Wilcoxon, CIs and effect sizes |
-| `power_analysis` | Normal-approximation power or required sample size for one/two-sample mean, paired mean, and one/two-proportion tests |
-| `survival` | Kaplan-Meier survival curves and median with log-log Greenwood CIs, log-rank test, binary-group Cox hazard ratio |
-| `multiple_testing` | Holm family-wise error and Benjamini-Hochberg false-discovery-rate p-value adjustments |
-| `timeseries` | Deltas, percent changes, rolling mean/median/SD, EMA, CAGR, compound projection, linear & moving-average forecasts, autocorrelation, index rebasing |
-| `bayes` | Bayes theorem, posterior-odds updating, Beta-binomial posterior + credible interval + predictive, Bayes factor, naive Bayes (categorical + Gaussian) |
-| `algebra` | Polynomial simplify/factor/solve (exact rational + numeric), linear systems, determinant/inverse/rank, matrix multiply, compose, derivative/integral, rational-expression simplification |
-| `dates` | Strict-ISO date/datetime diff & add (month-end clamp), business days with holidays, age, weekday, duration breakdown — reference dates are inputs, never "now"; fixed offsets only, no named zones/DST |
-| `units` | Conversion across length, mass, volume, area, speed, time, data (SI vs IEC), energy, pressure, temperature; plus dimensional analysis — `dimension`/`dimensional_check`/`quantity` parse compound units (`kg*m/s^2`, `N`, `kWh`), do quantity arithmetic, and refuse mismatched dimensions on add/sub/compare |
-| `currency` | Conversion at a caller-supplied rate (echoed with source/date, never fetched), formatting with ISO minor units, exact-cent bill splitting with tip/tax, compound growth, loan payment, NPV, IRR |
-| `compare` | Absolute/relative/symmetric differences, ratio & fold change; Wilson & Clopper–Pearson proportion CIs; odds/risk ratios with CIs + Fisher exact; risk difference with NNT/NNH; Poisson rate CI; Fisher-z correlation CI; mean-difference CI; Theil–Sen & weighted regression |
-| `physics` | General physics (SI, op selects equation): kinematics/SUVAT, projectile, dynamics/friction/incline, energy/work/power, momentum/collisions, rotation/inertia/rolling, gravitation/orbits/escape, fluids (hydrostatic/buoyancy/Bernoulli/Poiseuille), SHM, thermo (ideal gas, Carnot, adiabatic), waves/Doppler/standing waves, optics (Snell, lens/mirror, diffraction), electricity/magnetism, AC circuits/resonance |
-| `quantum_astro` | Quantum basics (photon E=hf, de Broglie, uncertainty, Bohr/Rydberg, blackbody/Wien/Stefan-Boltzmann, photoelectric, Compton), relativity (gamma, dilation/contraction, E²=(pc)²+(mc²)², velocity addition, Doppler), astronomy (Kepler, vis-viva, magnitudes/distance modulus, parallax, Hubble, Schwarzschild, Roche/Hill, synodic, angular size, stellar L/R/T); CODATA/IAU constants labelled |
-| `advanced_math` | Numeric calculus on expressions (derivative, adaptive-Simpson integral, root-finding, extrema, limits, Taylor, series, ODE RK4 — approximations labelled with method/error), vectors, complex numbers, triangle/geometry/trig, eigenvalues, least squares, interpolation |
+| `math` | Exact and approximate mathematics. Select `evaluate` for a safe expression, `arithmetic` for named numeric operations, `percent_ratio` for rates/percentages, `algebra` or `symbolic` for symbolic work, `advanced_math` for numerical calculus/vectors, `exact` for arbitrary precision, or `format_number` for presentation. Symbolic operations require the optional SymPy extra. |
+| `association_analysis` | Assess relationships between observations or model outcomes. Select `correlation` for pairwise association and its CIs, `compare` for differences/ratios and their CIs, `regression` for OLS, `logistic_regression` for one predictor, `multivariate_logistic_regression` for several predictors, `count_regression` for count outcomes, or `mixed_effects_regression` for grouped random-intercept outcomes. |
+| `time_analysis` | Analyze ordered time-series values or explicit calendar dates. Select `timeseries` for summaries/transforms/rolling/forecast basics, `timeseries_model` for deterministic AR or seasonal models, and `dates` for ISO date arithmetic. Dates and frequencies are caller-supplied; no hidden current time or resampling is used. |
+| `physical_science` | Deterministic physical-science calculations in SI units. Select `physics` for classical mechanics, fluids, thermodynamics, waves, optics, circuits and electromagnetism; use `quantum_astro` for quantum relations, relativity and astronomy. |
+| `measurement` | Convert physical units or perform caller-controlled currency calculations. Select `units` for conversion/dimensional analysis or `currency` for money math; exchange rates are supplied by the caller and are never fetched. |
+| `signal_analysis` | Analyze or fit signals and numeric functions. Select `signal` for transforms, spectra, convolution, smoothing and filtering, or `optimization` for deterministic fitting and constrained optimization. |
+| `board_analysis` | Prepare or calculate board metrics. Select `board_template` to generate a read-only SQL command, or `board_stats` to calculate reconciled counts, percentages and deltas from supplied rows/counts. Any configured board-query execution is read-only. |
+| `descriptive_statistics` | Summarize observed numeric data or evaluate a named probability distribution. Select `describe` for sample summaries, or `distribution` for PMF/PDF/CDF/quantiles and distribution moments. |
+| `inferential_statistics` | Use statistical inference methods. Select `hypothesis` for tests and effect sizes, `power_analysis` for power/sample size, `multiple_testing` to adjust p-values, `bayes` for posterior updates, `meta_analysis` to pool caller-supplied study estimates, or `survival` for Kaplan-Meier/log-rank/Cox analysis. |
+| `evidence_metrics` | Quantify measurement uncertainty, inter-method agreement, or diagnostic classification performance. Select `uncertainty` for propagated input uncertainty, `agreement` for Bland-Altman/ICC, or `diagnostic` for sensitivity/specificity and ROC/AUC. |
 | `compsci` | Computer science: Big-O growth/crossover, base conversion, bits/bytes, Shannon entropy, birthday/hash collisions, Amdahl/Gustafson, Little's law, M/M/1 queueing, latency/bandwidth/throughput, RAID, checksums/CRC32/Hamming, IP/CIDR subnets, float epsilon/ULP, graph basics, search/sort comparisons, cache AMAT, availability nines/downtime |
-| `exact` | Exact Decimal/Fraction arithmetic, bigint factorial/combinatorics/modular/CRT, deterministic primality/factorization, arbitrary-precision evaluation, simplified radicals |
 | `chemistry` | Formula parsing (parentheses/hydrates/charges), molar mass/composition, stoichiometry/limiting reagent/yield, molarity/dilution, pH, equilibrium, Nernst, radioactive decay |
-| `signal` | DFT/FFT, windows, PSD, convolution/correlation, smoothing, peak detection, FIR filtering/design |
-| `optimization` | Nelder-Mead, bounded/gradient optimization, nonlinear least squares, linear programming, convergence diagnostics |
 | `plot` | Deterministic SVG line/scatter/bar/histogram/function plots plus underlying data and normalized spec |
-| `symbolic` | Optional SymPy extra: simplify/expand/factor/solve/differentiate/integrate/limit/series/substitute/apart/together/cancel/trigsimp/roots/summation/product/dsolve (exact ODEs with initial conditions)/LaTeX; AST allowlist (never eval/sympify), isolated timeout, honest unavailable without `requirements-symbolic.txt` |
-| `board_template` | Deterministic SQL templates for a task-board table (`tasks`: status/assignee/project/created_at) plus the exact command for your own read-only board-query tool |
-| `board_stats` | Verbatim board counts/percents/deltas from caller-supplied counts or rows; stage sums are checked against the total — a mismatch is an error, never adjusted |
-| `format_number` | Deterministic formatting: digits, rounding mode, thousands separators, percent |
+| `unsupervised` | Deterministic PCA and k-means clustering for numeric data; no RNG or external dependencies |
 | `batch` | Chained calls in one request: steps run server-side in order and arguments may reference earlier results as `{"$ref": "step_id.result"}`, so intermediates never pass through the model; `on_error` stop/continue, dependents of a failed step are skipped, never fed placeholders |
 
 <!-- END GENERATED: tools -->
+
+<!-- BEGIN GENERATED: legacy tool compatibility -->
+
+<details><summary>Legacy direct-call surface (42 tools)</summary>
+
+These existing names remain callable through `tools/call`, `/v1/tools/<name>`, and `batch`. Set `STATS_MCP_DISCOVERY_PROFILE=legacy` to list the full direct surface in MCP; the default is the canonical families above.
+
+| Legacy tool | Canonical MCP tool | What it does |
+|---|---|---|
+| `evaluate` | `math` | Safe expression evaluator (AST allowlist, no `eval`): arithmetic, powers/roots, log/exp, trig/hyperbolic (rad/deg), factorial, gcd/lcm, constants, variables; exact rational result when possible |
+| `arithmetic` | `math` | Named ops basic→advanced: power/root, log bases, combinatorics, gcd/lcm, prime test/factors, continued fractions, fraction↔decimal, scientific notation |
+| `percent_ratio` | `math` | Percent of/change, percentage points, apply-percent, ratio simplify/scale, proportion solve, rates, markup/margin, weighted average |
+| `describe` | `descriptive_statistics` | n, sum, mean, median, mode, quartiles/IQR, percentiles, variance/SD (population + sample), MAD, skewness, kurtosis, trimmed/geometric/harmonic means, CV, SEM, z-scores, IQR outliers |
+| `distribution` | `descriptive_statistics` | Normal, binomial, Poisson, exponential, uniform, beta, gamma, chi-square, Student t, F — pdf/pmf, cdf, sf, quantile, mean, variance |
+| `correlation` | `association_analysis` | Pearson, Spearman, Kendall tau-b, covariance; asymptotic or exact/seeded permutation p-values and Fisher-z, percentile-bootstrap, or BCa CIs for rank correlations |
+| `regression` | `association_analysis` | OLS simple/polynomial/multiple: classical and optional HC3 robust SE, scaled-design condition estimate, leverage, studentized residuals, Cook's distance, t/p, R²/adj-R² and prediction intervals |
+| `logistic_regression` | `association_analysis` | One-feature logistic regression with line-searched Newton fitting, convergence/separation diagnostics, and Wald or profile-likelihood coefficient and odds-ratio CIs |
+| `multivariate_logistic_regression` | `association_analysis` | Multivariable binary logistic regression with Wald coefficient and odds-ratio CIs |
+| `uncertainty` | `evidence_metrics` | First-order measurement uncertainty propagation through an expression; independent inputs or supplied covariance |
+| `agreement` | `evidence_metrics` | Bland-Altman bias and limits of agreement, or one-way random single-measure ICC(1,1) |
+| `meta_analysis` | `inferential_statistics` | Inverse-variance fixed or random-effects pooling; DerSimonian-Laird tau², Q, I², normal confidence interval, and random-effects prediction interval. Caller supplies study estimates and standard errors. |
+| `diagnostic` | `evidence_metrics` | Sensitivity, specificity, PPV, NPV, accuracy and Wilson intervals from TP/FP/FN/TN; empirical ROC curve and trapezoidal AUC from binary labels and scores. |
+| `count_regression` | `association_analysis` | Poisson and NB2 log-link regression for count outcomes, optional log exposure offset, incidence-rate ratios and Wald intervals. NB2 alpha is supplied by the caller and held fixed. |
+| `hypothesis` | `inferential_statistics` | One/two-sample & paired t, Welch, z, proportion z, chi-square GOF & independence, one-way ANOVA, Kruskal–Wallis and Friedman with Dunn/Wilcoxon post-hoc comparisons adjusted by Holm/BH, Mann–Whitney, Wilcoxon, CIs and effect sizes |
+| `power_analysis` | `inferential_statistics` | Normal-approximation power or required sample size for one/two-sample mean, paired mean, and one/two-proportion tests |
+| `survival` | `inferential_statistics` | Kaplan-Meier survival curves and median with log-log Greenwood CIs, log-rank test, binary-group Cox hazard ratio |
+| `multiple_testing` | `inferential_statistics` | Holm family-wise error and Benjamini-Hochberg false-discovery-rate p-value adjustments |
+| `timeseries` | `time_analysis` | Deltas, percent changes, rolling mean/median/SD, EMA, CAGR, compound projection, linear & moving-average forecasts, autocorrelation, index rebasing |
+| `bayes` | `inferential_statistics` | Bayes theorem, posterior-odds updating, Beta-binomial posterior + credible interval + predictive, Bayes factor, naive Bayes (categorical + Gaussian) |
+| `algebra` | `math` | Polynomial simplify/factor/solve (exact rational + numeric), linear systems, determinant/inverse/rank, matrix multiply, compose, derivative/integral, rational-expression simplification |
+| `dates` | `time_analysis` | Strict-ISO date/datetime diff & add (month-end clamp), business days with holidays, age, weekday, duration breakdown — reference dates are inputs, never "now"; fixed offsets only, no named zones/DST |
+| `units` | `measurement` | Conversion across length, mass, volume, area, speed, time, data (SI vs IEC), energy, pressure, temperature; plus dimensional analysis — `dimension`/`dimensional_check`/`quantity` parse compound units (`kg*m/s^2`, `N`, `kWh`), do quantity arithmetic, and refuse mismatched dimensions on add/sub/compare |
+| `currency` | `measurement` | Conversion at a caller-supplied rate (echoed with source/date, never fetched), formatting with ISO minor units, exact-cent bill splitting with tip/tax, compound growth, loan payment, NPV, IRR |
+| `compare` | `association_analysis` | Absolute/relative/symmetric differences, ratio & fold change; Wilson & Clopper–Pearson proportion CIs; odds/risk ratios with CIs + Fisher exact; risk difference with NNT/NNH; Poisson rate CI; Fisher-z correlation CI; mean-difference CI; Theil–Sen & weighted regression |
+| `physics` | `physical_science` | General physics (SI, op selects equation): kinematics/SUVAT, projectile, dynamics/friction/incline, energy/work/power, momentum/collisions, rotation/inertia/rolling, gravitation/orbits/escape, fluids (hydrostatic/buoyancy/Bernoulli/Poiseuille), SHM, thermo (ideal gas, Carnot, adiabatic), waves/Doppler/standing waves, optics (Snell, lens/mirror, diffraction), electricity/magnetism, AC circuits/resonance |
+| `quantum_astro` | `physical_science` | Quantum basics (photon E=hf, de Broglie, uncertainty, Bohr/Rydberg, blackbody/Wien/Stefan-Boltzmann, photoelectric, Compton), relativity (gamma, dilation/contraction, E²=(pc)²+(mc²)², velocity addition, Doppler), astronomy (Kepler, vis-viva, magnitudes/distance modulus, parallax, Hubble, Schwarzschild, Roche/Hill, synodic, angular size, stellar L/R/T); CODATA/IAU constants labelled |
+| `advanced_math` | `math` | Numeric calculus on expressions (derivative, adaptive-Simpson integral, root-finding, extrema, limits, Taylor, series, ODE RK4 — approximations labelled with method/error), vectors, complex numbers, triangle/geometry/trig, eigenvalues, least squares, interpolation |
+| `compsci` | `compsci` | Computer science: Big-O growth/crossover, base conversion, bits/bytes, Shannon entropy, birthday/hash collisions, Amdahl/Gustafson, Little's law, M/M/1 queueing, latency/bandwidth/throughput, RAID, checksums/CRC32/Hamming, IP/CIDR subnets, float epsilon/ULP, graph basics, search/sort comparisons, cache AMAT, availability nines/downtime |
+| `exact` | `math` | Exact Decimal/Fraction arithmetic, bigint factorial/combinatorics/modular/CRT, deterministic primality/factorization, arbitrary-precision evaluation, simplified radicals |
+| `chemistry` | `chemistry` | Formula parsing (parentheses/hydrates/charges), molar mass/composition, stoichiometry/limiting reagent/yield, molarity/dilution, pH, equilibrium, Nernst, radioactive decay |
+| `signal` | `signal_analysis` | DFT/FFT, windows, PSD, convolution/correlation, smoothing, peak detection, FIR filtering/design |
+| `optimization` | `signal_analysis` | Nelder-Mead, bounded/gradient optimization, nonlinear least squares, linear programming, convergence diagnostics |
+| `plot` | `plot` | Deterministic SVG line/scatter/bar/histogram/function plots plus underlying data and normalized spec |
+| `symbolic` | `math` | Optional SymPy extra: simplify/expand/factor/solve/differentiate/integrate/limit/series/substitute/apart/together/cancel/trigsimp/roots/summation/product/dsolve (exact ODEs with initial conditions)/LaTeX; AST allowlist (never eval/sympify), isolated timeout, honest unavailable without `requirements-symbolic.txt` |
+| `board_template` | `board_analysis` | Deterministic SQL templates for a task-board table (`tasks`: status/assignee/project/created_at) plus the exact command for your own read-only board-query tool |
+| `board_stats` | `board_analysis` | Verbatim board counts/percents/deltas from caller-supplied counts or rows; stage sums are checked against the total — a mismatch is an error, never adjusted |
+| `unsupervised` | `unsupervised` | Deterministic PCA and k-means clustering for numeric data; no RNG or external dependencies |
+| `timeseries_model` | `time_analysis` | Deterministic autoregressive and seasonal decomposition/forecast models; input order is chronological |
+| `mixed_effects_regression` | `association_analysis` | Random-intercept Gaussian linear mixed-effects regression by group; deterministic ML/REML fit and explicit diagnostics |
+| `format_number` | `math` | Deterministic formatting: digits, rounding mode, thousands separators, percent |
+| `batch` | `batch` | Chained calls in one request: steps run server-side in order and arguments may reference earlier results as `{"$ref": "step_id.result"}`, so intermediates never pass through the model; `on_error` stop/continue, dependents of a failed step are skipped, never fed placeholders |
+
+</details>
+
+<!-- END GENERATED: legacy tool compatibility -->
 
 Every tool's `tools/list` description ends with a worked `Example:`
 call; the examples are executed by the test suite, so they cannot
@@ -262,6 +310,7 @@ Every approximation is labelled in the result.
 | `STATS_MCP_TOKENS_FILE` | unset | Path to JSON `{client_name: {"token": "..."}}` for per-client bearer tokens (constant-time compare) |
 | `STATS_MCP_ALLOW_UNAUTHENTICATED` | `0` | Explicit opt-out: allow a non-loopback bind with no token (trusted proxy/network only) |
 | `STATS_MCP_BOARDS` | `default` | Comma-separated allowlist of board names for the board tools |
+| `STATS_MCP_DISCOVERY_PROFILE` | `canonical` | `canonical` lists 15 canonical discovery tools; `legacy` lists the full direct-call surface |
 | `BOARD_QUERY_CMD` | `board-query` | Command name printed in `board_template` output |
 | `STATS_MCP_TIMEOUT_SEC` | `35` | Per-tool worker-process timeout; timed-out workers are killed |
 | `STATS_MCP_CONCURRENCY` | `8` | Max concurrent tool workers (1–64; invalid values fail startup with a clear error) |
@@ -293,7 +342,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 553 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 592 known-value tests
 ```
 
 Tests pin special functions and statistics against independently

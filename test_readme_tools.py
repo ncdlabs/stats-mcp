@@ -36,7 +36,7 @@ class TestRender(unittest.TestCase):
                       "description |", out)
         # New tool seeded from the registry, pipes escaped.
         self.assertIn(r"| `beta` | registry beta \| one-liner |", out)
-        self.assertIn("_2 tools.", out)
+        self.assertIn("_2 canonical MCP tools.", out)
 
     def test_drops_removed_and_reorders_to_registry(self):
         text = ("## Tools\n\n"
@@ -50,8 +50,11 @@ class TestRender(unittest.TestCase):
 
     def test_regeneration_is_idempotent(self):
         with open(README, encoding="utf-8") as fh:
-            once = gen.update_readme(fh.read(), server.TOOLS)
-        self.assertEqual(once, gen.update_readme(once, server.TOOLS))
+            once = gen.update_readme(fh.read(), server.CANONICAL_TOOLS,
+                                     server.LEGACY_TOOLS, server.TOOL_FAMILIES)
+        self.assertEqual(once, gen.update_readme(once, server.CANONICAL_TOOLS,
+                                                 server.LEGACY_TOOLS,
+                                                 server.TOOL_FAMILIES))
 
     def test_bootstrap_without_markers_or_table_fails_loud(self):
         with self.assertRaises(ValueError):
@@ -63,14 +66,22 @@ class TestLiveReadme(unittest.TestCase):
         with open(README, encoding="utf-8") as fh:
             current = fh.read()
         self.assertEqual(
-            current, gen.update_readme(current, server.TOOLS),
+            current, gen.update_readme(current, server.CANONICAL_TOOLS,
+                                       server.LEGACY_TOOLS,
+                                       server.TOOL_FAMILIES),
             "README tool table is stale; run "
             "python3 scripts/update_readme_tools.py")
 
-    def test_every_registered_tool_has_a_row(self):
+    def test_every_canonical_and_legacy_tool_has_a_row(self):
         with open(README, encoding="utf-8") as fh:
-            rows = dict(gen.ROW_RE.findall(fh.read()))
-        self.assertEqual(list(server.TOOLS), list(rows))
+            text = fh.read()
+        canonical = text.split(gen.BEGIN, 1)[1].split(gen.END, 1)[0]
+        compatibility = text.split(gen.COMPAT_BEGIN, 1)[1].split(gen.COMPAT_END, 1)[0]
+        canonical_names = [name for name, _ in gen.ROW_RE.findall(canonical)]
+        legacy_names = [name for name, _ in gen.ROW_RE.findall(compatibility)]
+        self.assertEqual(list(server.CANONICAL_TOOLS), canonical_names)
+        self.assertEqual(list(server.LEGACY_TOOLS), legacy_names)
+        self.assertIn("STATS_MCP_DISCOVERY_PROFILE=legacy", compatibility)
 
 
 class TestCheckMode(unittest.TestCase):

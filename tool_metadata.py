@@ -54,7 +54,20 @@ def _meta(description, usage, output, properties, *, required=(),
             # Results are JSON objects throughout this server. Operation
             # result keys vary, so intentionally do not claim a false closed
             # result shape; callers still receive a valid extensible schema.
-            "output_schema": {"type": "object", "additionalProperties": True},
+            "output_schema": {
+                "type": "object",
+                "properties": {
+                    "formatted": {"type": "string",
+                                   "description": "Human-readable rendering when provided by the selected operation."},
+                    "result": {"type": ["number", "integer", "string", "boolean", "array", "object", "null"],
+                               "description": "Primary unformatted result when the operation uses a result field; shape varies by operation."},
+                    "exact": {"type": ["string", "null"],
+                              "description": "Exact rational/decimal representation when supplied by the operation."},
+                    "svg": {"type": "string",
+                            "description": "Generated SVG markup for plotting operations."},
+                },
+                "additionalProperties": True,
+            },
             "annotations": {"readOnlyHint": True, "destructiveHint": False,
                             "idempotentHint": True,
                             "openWorldHint": False},
@@ -177,6 +190,36 @@ except (ImportError, AttributeError):  # pragma: no cover - packaging fallback
 
 TOOL_METADATA["board_stats"]["annotations"]["openWorldHint"] = True
 TOOL_METADATA["batch"]["annotations"]["openWorldHint"] = True
+# Explicit disambiguation notes make neighboring tool purposes mutually clear
+# to clients while preserving distinct, typed operations.
+TOOL_METADATA["association_analysis"]["avoid"] = (
+    "Not for calendar arithmetic or time-series forecasting/decomposition; use time_analysis.")
+TOOL_METADATA["time_analysis"]["avoid"] = (
+    "Not for cross-sectional association/regression; use association_analysis. "
+    "Not for PCA or clustering; use unsupervised.")
+TOOL_METADATA["math"]["avoid"] = (
+    "Not for dates, durations or chronological series models; use time_analysis.")
+TOOL_METADATA["batch"]["avoid"] = (
+    "This tool only sequences server-side calls; it does not compute a statistical result. "
+    "Use unsupervised for PCA or k-means on one numeric matrix.")
+TOOL_METADATA["unsupervised"]["avoid"] = (
+    "This is only PCA or k-means on numeric matrices, not general call sequencing; use batch for that.")
+TOOL_METADATA["board_analysis"]["avoid"] = (
+    "This is for board SQL templates and reconciled board counts, not chemical formulas or stoichiometry; use chemistry.")
+TOOL_METADATA["chemistry"]["avoid"] = (
+    "This is for chemistry formula/stoichiometry calculations, not board task analytics; use board_analysis.")
+TOOL_METADATA["descriptive_statistics"]["avoid"] = (
+    "Summarizes a numeric sample or standard distribution; it does not parse chemical formulas; use chemistry.")
+TOOL_METADATA["evidence_metrics"]["avoid"] = (
+    "This quantifies measurement uncertainty, agreement and diagnostic accuracy; use unsupervised only for PCA or clustering.")
+TOOL_METADATA["inferential_statistics"]["avoid"] = (
+    "Performs statistical calculations, not generic call orchestration; use batch only when chaining tool calls.")
+TOOL_METADATA["measurement"]["avoid"] = (
+    "Handles physical units and caller-supplied currency rates, not chemical composition; use chemistry for formula calculations.")
+TOOL_METADATA["physical_science"]["avoid"] = (
+    "Use chemistry for chemical formula/stoichiometry operations; this tool covers physics, quantum and astronomy.")
+TOOL_METADATA["signal_analysis"]["avoid"] = (
+    "Use chemistry for chemical formula/stoichiometry operations; this tool handles signal transforms and optimization.")
 
 
 def _fallback_property(name: str, param: inspect.Parameter) -> dict[str, Any]:

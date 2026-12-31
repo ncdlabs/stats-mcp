@@ -577,9 +577,12 @@ class Server(unittest.TestCase):
     def test_rpc(self):
         code, obj = server.handle_rpc({"method": "tools/list", "id": 1})
         names = [t["name"] for t in obj["result"]["tools"]]
-        for expected in ("evaluate", "describe", "bayes", "algebra",
-                         "board_stats", "hypothesis", "distribution"):
+        for expected in ("math", "descriptive_statistics", "inferential_statistics", "association_analysis",
+                         "board_analysis", "time_analysis",
+                         "unsupervised"):
             self.assertIn(expected, names)
+        self.assertNotIn("evaluate", names)
+        self.assertLessEqual(len(names), 25)
         code, obj = server.handle_rpc({
             "method": "tools/call", "id": 2,
             "params": {"name": "percent_ratio",
@@ -590,6 +593,25 @@ class Server(unittest.TestCase):
             "method": "tools/call", "id": 3,
             "params": {"name": "evaluate", "arguments": {"expression": "1/0"}}})
         self.assertTrue(obj["result"]["isError"])
+
+    def test_legacy_discovery_profile_keeps_direct_names(self):
+        config = server.Config(discovery_profile="legacy")
+        code, obj = server.handle_rpc({"method": "tools/list", "id": 1},
+                                      config=config)
+        names = [tool["name"] for tool in obj["result"]["tools"]]
+        for expected in ("evaluate", "regression", "timeseries", "dates",
+                         "board_stats", "unsupervised"):
+            self.assertIn(expected, names)
+        self.assertNotIn("math", names)
+
+    def test_family_tool_dispatch_preserves_original_call_shape(self):
+        result = server.call_tool("math", {
+            "tool": "arithmetic",
+            "arguments": {"op": "add", "a": 2, "b": 3}})
+        self.assertEqual(result["result"], 5)
+        # Legacy direct names remain callable outside discovery.
+        direct = server.call_tool("arithmetic", {"op": "add", "a": 2, "b": 3})
+        self.assertEqual(direct["result"], 5)
 
     def test_tool_worker_round_trip(self):
         result = server.call_tool("evaluate", {"expression": "1+2"})

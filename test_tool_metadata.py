@@ -37,7 +37,7 @@ class ToolMetadataTests(unittest.TestCase):
     def test_known_examples_have_schema_properties(self):
         for name, arguments in server.EXAMPLES.items():
             with self.subTest(tool=name):
-                schema = build_schema(server.TOOLS[name][0], TOOL_METADATA[name])
+                schema = server.SCHEMAS[name]
                 self.assertLessEqual(set(arguments), set(schema["properties"]))
                 self.assertLessEqual(set(schema.get("required", [])), set(arguments))
 
@@ -64,6 +64,50 @@ class ToolMetadataTests(unittest.TestCase):
         self.assertTrue(TOOL_METADATA["board_stats"]["annotations"]["openWorldHint"])
         self.assertTrue(TOOL_METADATA["batch"]["annotations"]["openWorldHint"])
         self.assertFalse(TOOL_METADATA["evaluate"]["annotations"]["openWorldHint"])
+
+    def test_canonical_catalog_is_15_and_carries_contract_annotations(self):
+        listed = server.handle_rpc({"method": "tools/list", "id": 1})[1]["result"]["tools"]
+        self.assertEqual(len(listed), 15)
+        for item in listed:
+            with self.subTest(tool=item["name"]):
+                self.assertIn("outputSchema", item)
+                self.assertEqual(item["outputSchema"]["type"], "object")
+                self.assertIn("formatted", item["outputSchema"]["properties"])
+                self.assertIn("result", item["outputSchema"]["properties"])
+                self.assertTrue(item["annotations"]["readOnlyHint"])
+                self.assertTrue(item["annotations"]["idempotentHint"])
+                self.assertIn("Use:", item["description"])
+                self.assertIn("Output:", item["description"])
+
+    def test_families_reject_ambiguous_mixed_argument_shapes(self):
+        with self.assertRaisesRegex(server.core.StatsError, "not both"):
+            server._family_dispatch(("arithmetic",), "arithmetic",
+                                    {"op": "add", "a": 2, "b": 3},
+                                    op="add")
+        self.assertEqual(server._family_dispatch(("arithmetic",), "arithmetic",
+                         op="add", a=2, b=3)["result"], 5)
+
+    def test_family_schema_has_one_typed_branch_per_legacy_member(self):
+        for family, members in server.TOOL_FAMILIES.items():
+            schema = server.SCHEMAS[family]
+            self.assertEqual(schema["properties"]["tool"]["enum"], list(members))
+            branches = schema["oneOf"]
+            self.assertEqual([branch["properties"]["tool"]["const"]
+                              for branch in branches], list(members))
+            for branch in branches:
+                self.assertGreater(len(branch["properties"]), 1)
+                self.assertFalse(branch["additionalProperties"])
+
+    def test_operation_requirements_are_encoded_without_closing_alternatives(self):
+        arithmetic = server.SCHEMAS["arithmetic"]
+        add = next(c for c in arithmetic["allOf"]
+                   if c["if"]["properties"]["op"]["const"] == "add")
+        self.assertEqual(add["then"]["required"], ["a", "b"])
+        # gcd/lcm permits either a+b or values; metadata intentionally leaves
+        # that alternative open rather than falsely requiring one shape.
+        constrained_ops = {c["if"]["properties"]["op"]["const"]
+                           for c in arithmetic["allOf"]}
+        self.assertNotIn("gcd", constrained_ops)
 
     def test_fallback_covers_required_signature_parameters(self):
         for name, (fn, _) in server.TOOLS.items():

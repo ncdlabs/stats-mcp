@@ -68,6 +68,10 @@ packages = ["stats_mcp"]
 "count_regression.py" = "stats_mcp/count_regression.py"
 "diagnostic.py" = "stats_mcp/diagnostic.py"
 "meta_analysis.py" = "stats_mcp/meta_analysis.py"
+"mixed_effects.py" = "stats_mcp/mixed_effects.py"
+"timeseries_models.py" = "stats_mcp/timeseries_models.py"
+"unsupervised.py" = "stats_mcp/unsupervised.py"
+"tool_metadata.py" = "stats_mcp/tool_metadata.py"
 "skill/SKILL.md" = "stats_mcp/skill/SKILL.md"
 
 [tool.hatch.build.targets.sdist]
@@ -101,6 +105,10 @@ packages = ["stats_mcp"]
 "count_regression.py" = "count_regression.py"
 "diagnostic.py" = "diagnostic.py"
 "meta_analysis.py" = "meta_analysis.py"
+"mixed_effects.py" = "mixed_effects.py"
+"timeseries_models.py" = "timeseries_models.py"
+"unsupervised.py" = "unsupervised.py"
+"tool_metadata.py" = "tool_metadata.py"
 "skill/SKILL.md" = "skill/SKILL.md"
 "server.json" = "server.json"
 "test_packaging.py" = "test_packaging.py"

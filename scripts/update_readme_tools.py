@@ -32,7 +32,10 @@ sys.path.insert(0, ROOT)
 
 BEGIN = "<!-- BEGIN GENERATED: tools (scripts/update_readme_tools.py) -->"
 END = "<!-- END GENERATED: tools -->"
+COMPAT_BEGIN = "<!-- BEGIN GENERATED: legacy tool compatibility -->"
+COMPAT_END = "<!-- END GENERATED: legacy tool compatibility -->"
 ROW_RE = re.compile(r"^\| `([a-z0-9_]+)` \| (.*) \|$", re.M)
+COMPAT_ROW_RE = re.compile(r"^\| `([a-z0-9_]+)` \| `[^`]+` \| (.*) \|$", re.M)
 
 
 def render_section(tools, existing_rows):
@@ -44,12 +47,14 @@ def render_section(tools, existing_rows):
     lines = [
         BEGIN,
         "",
-        f"_{len(tools)} tools. This table is generated from the "
-        "`TOOLS` registry in `server.py` by "
+        f"_{len(tools)} canonical MCP tools. This table is generated from the "
+        "`CANONICAL_TOOLS` registry in `server.py` by "
         "`scripts/update_readme_tools.py` -- do not edit its rows' "
         "membership or order by hand; CI checks it is current. "
         "Descriptions are preserved across regenerations, so enrich "
-        "a new tool's row here after seeding._",
+        "a new tool's row here after seeding. Default MCP discovery "
+        "uses these domain families; legacy callable names remain "
+        "available (see compatibility list below)._",
         "",
         "| Tool | What it does |",
         "|---|---|",
@@ -63,14 +68,57 @@ def render_section(tools, existing_rows):
     return "\n".join(lines)
 
 
-def update_readme(text, tools):
+
+def render_compatibility(legacy_tools, families, existing_rows):
+    """Document every direct/legacy callable and its canonical family."""
+    if not legacy_tools:
+        return ""
+    canonical_for = {}
+    for family, members in families.items():
+        for member in members:
+            canonical_for[member] = family
+    lines = [
+        COMPAT_BEGIN,
+        "",
+        f"<details><summary>Legacy direct-call surface ({len(legacy_tools)} tools)</summary>",
+        "",
+        "These existing names remain callable through `tools/call`, `/v1/tools/<name>`, and `batch`. "
+        "Set `STATS_MCP_DISCOVERY_PROFILE=legacy` to list the full direct surface in MCP; the default is the canonical families above.",
+        "",
+        "| Legacy tool | Canonical MCP tool | What it does |",
+        "|---|---|---|",
+    ]
+    for name, (_fn, registry_description) in legacy_tools.items():
+        description = existing_rows.get(name, registry_description).replace("|", r"\|")
+        family = canonical_for.get(name, name)
+        lines.append(f"| `{name}` | `{family}` | {description} |")
+    lines += ["", "</details>", "", COMPAT_END]
+    return "\n".join(lines)
+
+
+def update_readme(text, tools, legacy_tools=None, families=None):
     """Return README text with the generated tool table refreshed."""
-    existing_rows = dict(ROW_RE.findall(text))
+    canonical_text = text.split(COMPAT_BEGIN, 1)[0]
+    existing_rows = dict(ROW_RE.findall(canonical_text))
+    legacy_text = (text.split(COMPAT_BEGIN, 1)[1].split(COMPAT_END, 1)[0]
+                   if COMPAT_BEGIN in text and COMPAT_END in text else "")
+    existing_legacy_rows = dict(COMPAT_ROW_RE.findall(legacy_text))
     section = render_section(tools, existing_rows)
+    compat = render_compatibility(legacy_tools or {}, families or {},
+                                  existing_legacy_rows or existing_rows)
     if BEGIN in text and END in text:
         start = text.index(BEGIN)
         stop = text.index(END) + len(END)
-        return text[:start] + section + text[stop:]
+        updated = text[:start] + section + text[stop:]
+        if compat:
+            if COMPAT_BEGIN in updated and COMPAT_END in updated:
+                cstart = updated.index(COMPAT_BEGIN)
+                cstop = updated.index(COMPAT_END) + len(COMPAT_END)
+                updated = updated[:cstart] + compat + updated[cstop:]
+            else:
+                marker_at = updated.index(END) + len(END)
+                updated = updated[:marker_at] + "\n\n" + compat + updated[marker_at:]
+        return updated
     # Bootstrap: no markers yet. Replace the existing table under
     # "## Tools" (header row through the last tool row).
     header = "| Tool | What it does |\n|---|---|\n"
@@ -83,7 +131,11 @@ def update_readme(text, tools):
     if not rows:
         raise ValueError("README tool table has no tool rows")
     stop = rows[-1].end()
-    return text[:start] + section + text[stop:]
+    updated = text[:start] + section + text[stop:]
+    if compat:
+        marker_at = updated.index(END) + len(END)
+        updated = updated[:marker_at] + "\n\n" + compat + updated[marker_at:]
+    return updated
 
 
 def main(argv=None):
@@ -99,9 +151,10 @@ def main(argv=None):
 
     with open(args.readme, encoding="utf-8") as fh:
         current = fh.read()
-    updated = update_readme(current, server.TOOLS)
+    updated = update_readme(current, server.CANONICAL_TOOLS,
+                            server.LEGACY_TOOLS, server.TOOL_FAMILIES)
     if updated == current:
-        print(f"README tool table is current ({len(server.TOOLS)} tools).")
+        print(f"README tool table is current ({len(server.CANONICAL_TOOLS)} canonical tools).")
         return 0
     if args.check:
         diff = difflib.unified_diff(
@@ -115,7 +168,7 @@ def main(argv=None):
         return 1
     with open(args.readme, "w", encoding="utf-8") as fh:
         fh.write(updated)
-    print(f"README tool table regenerated ({len(server.TOOLS)} tools).")
+    print(f"README tool tables regenerated ({len(server.CANONICAL_TOOLS)} canonical, {len(server.LEGACY_TOOLS)} legacy).")
     return 0
 
 
