@@ -109,13 +109,17 @@ signatures cannot describe.
 
 ## Tools
 
+**Migration from 1.x:** the 2.0.0 default discovery list has changed. Existing direct tool names remain callable. For clients that discover and bind direct tool names, set `STATS_MCP_DISCOVERY_PROFILE=legacy` in their server environment. For new clients, prefer the canonical family schema and its `tool` selector. Legacy and canonical calls can be mixed in batch and REST.
+
 The default MCP surface uses typed domain families to make discovery easier
 without dropping operations. Family calls send the chosen legacy tool name
-and its original arguments object, for example:
+and its original fields alongside the selector, for example:
 
 ```json
 {"name":"math","arguments":{"tool":"arithmetic","op":"add","a":2,"b":3}}
 ```
+
+For operation-dispatched scientific tools, schema branches document common fields and permit other operation-specific fields listed in [SPEC.md](SPEC.md); the underlying dispatcher validates the complete argument shape.
 
 HTTP `/v1/tools/<name>` and batch steps continue to accept the original direct
 names; a full direct-name MCP listing is available with
@@ -342,7 +346,9 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 592 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 599 known-value tests
+# Optional release audit (install jsonschema in a development-only virtual environment)
+python3 scripts/audit_tool_schemas.py
 ```
 
 Tests pin special functions and statistics against independently

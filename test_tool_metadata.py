@@ -16,13 +16,13 @@ class ToolMetadataTests(unittest.TestCase):
                    "inferential_statistics", "evidence_metrics"}
         self.assertEqual([], validate_metadata(set(server.TOOLS) | planned))
 
-    def test_every_tool_builds_closed_descriptive_input_schema(self):
+    def test_every_tool_builds_descriptive_input_schema(self):
         for name, (fn, _) in server.TOOLS.items():
             with self.subTest(tool=name):
                 meta = TOOL_METADATA[name]
                 schema = build_schema(fn, meta, name=name)
                 self.assertEqual("object", schema["type"])
-                self.assertFalse(schema["additionalProperties"])
+                self.assertEqual(schema["additionalProperties"], any(p.kind == p.VAR_KEYWORD for p in inspect.signature(fn).parameters.values()))
                 self.assertIsInstance(schema["properties"], dict)
                 self.assertTrue(schema["properties"])
                 for prop_name, spec in schema["properties"].items():
@@ -46,9 +46,13 @@ class ToolMetadataTests(unittest.TestCase):
                      "exact", "chemistry", "signal", "optimization", "symbolic",
                      "unsupervised", "timeseries_model"):
             with self.subTest(tool=name):
-                ops = TOOL_METADATA[name]["properties"]["op"].get("enum")
-                self.assertTrue(ops)
-                self.assertEqual(len(ops), len(set(ops)))
+                prop = TOOL_METADATA[name]["properties"]["op"]
+                if name in ("exact", "compsci"):
+                    self.assertIn("Supported identifiers:", prop["description"])
+                else:
+                    ops = prop["enum"]
+                    self.assertTrue(ops)
+                    self.assertEqual(len(ops), len(set(ops)))
 
     def test_required_metadata_does_not_overstate_op_dependent_arguments(self):
         for name, meta in TOOL_METADATA.items():
@@ -96,7 +100,8 @@ class ToolMetadataTests(unittest.TestCase):
                               for branch in branches], list(members))
             for branch in branches:
                 self.assertGreater(len(branch["properties"]), 1)
-                self.assertFalse(branch["additionalProperties"])
+                name = branch["properties"]["tool"]["const"]
+                self.assertEqual(branch["additionalProperties"], server.LEGACY_SCHEMAS[name]["additionalProperties"])
 
     def test_operation_requirements_are_encoded_without_closing_alternatives(self):
         arithmetic = server.SCHEMAS["arithmetic"]
@@ -108,6 +113,25 @@ class ToolMetadataTests(unittest.TestCase):
         constrained_ops = {c["if"]["properties"]["op"]["const"]
                            for c in arithmetic["allOf"]}
         self.assertNotIn("gcd", constrained_ops)
+
+    def test_schema_fidelity_regressions(self):
+        units = server.SCHEMAS["units"]["properties"]
+        self.assertEqual(units["a"]["type"], "object")
+        self.assertEqual(units["a"]["required"], ["value", "unit"])
+        self.assertIn("sqrt", units["operation"]["enum"])
+        self.assertEqual(server.SCHEMAS["bayes"]["properties"]["features"]["type"], "object")
+        self.assertEqual(server.SCHEMAS["bayes"]["properties"]["evidence"]["type"], "array")
+        self.assertIn("negative_binomial", server.SCHEMAS["count_regression"]["properties"]["family"]["enum"])
+        self.assertIn("t_welch", server.SCHEMAS["hypothesis"]["properties"]["test"]["enum"])
+        self.assertTrue(server.SCHEMAS["chemistry"]["additionalProperties"])
+        self.assertFalse(server.SCHEMAS["units"]["additionalProperties"])
+        self.assertEqual(server.SCHEMAS["plot"]["properties"]["spec"]["type"], ["object", "string"])
+        self.assertIn("array", server.SCHEMAS["regression"]["properties"]["predict"]["type"])
+        self.assertIn("number", server.SCHEMAS["symbolic"]["properties"]["rhs"]["type"])
+        branches = {b["properties"]["tool"]["const"]: b for b in server.SCHEMAS["signal_analysis"]["oneOf"]}
+        self.assertNotIn("minimize", branches["signal"]["properties"]["op"]["enum"])
+        self.assertIn("minimize", branches["optimization"]["properties"]["op"]["enum"])
+        self.assertIn("minimize", server.LEGACY_SCHEMAS["signal"]["properties"]["op"]["enum"])
 
     def test_fallback_covers_required_signature_parameters(self):
         for name, (fn, _) in server.TOOLS.items():

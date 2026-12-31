@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "stats-mcp"
-version = "1.4.0"
+version = "2.0.0"
 description = "Deterministic science and math MCP for AI agents: statistics, physics, quantum, astronomy, advanced math, and computer science. Exact, tested calculations agents can cite verbatim instead of guessing numbers."
 readme = "README.md"
 license = "Apache-2.0"
