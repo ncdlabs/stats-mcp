@@ -277,5 +277,3 @@ def mixed_effects_regression(x, y, groups, method="reml", max_iter=200,
         f"; random-intercept variance={core.fmt(tau2, digits, rounding)}; "
         f"residual variance={core.fmt(sigma2, digits, rounding)}; ICC={core.fmt(result['intraclass_correlation'], digits, rounding)}")
     return result
-
-

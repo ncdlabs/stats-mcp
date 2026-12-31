@@ -294,4 +294,3 @@ def validate_metadata(tool_names: set[str]) -> list[str]:
             if not isinstance(spec, dict) or not spec.get("type") or not spec.get("description"):
                 errors.append(f"{tool}.{prop}: property needs type and description")
     return errors
-
