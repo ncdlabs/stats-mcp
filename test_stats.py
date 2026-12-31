@@ -627,10 +627,13 @@ class Server(unittest.TestCase):
                 server.load_config(os.environ)
 
     def test_empty_token_file_does_not_disable_auth(self):
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as token_file:
-            token_file.write("{}")
-            token_file.flush()
-            with patch.dict(os.environ, {"STATS_MCP_TOKENS_FILE": token_file.name}, clear=False):
+        # Close the writer before the server opens the path. Windows does not
+        # allow a second handle to this NamedTemporaryFile by default.
+        with tempfile.TemporaryDirectory() as directory:
+            token_path = os.path.join(directory, "tokens.json")
+            with open(token_path, "w", encoding="utf-8") as token_file:
+                token_file.write("{}")
+            with patch.dict(os.environ, {"STATS_MCP_TOKENS_FILE": token_path}, clear=False):
                 with self.assertRaisesRegex(server.ConfigError, "non-empty"):
                     server.load_config(os.environ)
 
