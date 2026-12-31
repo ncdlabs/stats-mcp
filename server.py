@@ -11,7 +11,6 @@ STATS_MCP_ALLOW_UNAUTHENTICATED=1. Invalid configuration fails fast
 at startup with a clear error, never a traceback or a silent default.
 """
 import hmac
-import inspect
 import ipaddress
 import json
 import math
@@ -60,6 +59,10 @@ import agreement as agreement_mod  # noqa: E402
 import count_regression as count_regression_mod  # noqa: E402
 import diagnostic as diagnostic_mod  # noqa: E402
 import meta_analysis as meta_analysis_mod  # noqa: E402
+from tool_metadata import (TOOL_METADATA, build_schema, validate_metadata)  # noqa: E402
+import unsupervised as unsupervised_mod  # noqa: E402
+import timeseries_models as timeseries_models_mod  # noqa: E402
+import mixed_effects as mixed_effects_mod  # noqa: E402
 
 
 def _physics(op, digits=None, rounding="half_even", **kw):
@@ -167,6 +170,12 @@ TOOLS = {
                        "Board-stat SQL template + exact board-query command"),
     "board_stats": (board_mod.board_stats,
                     "Verbatim board counts/percents/deltas; sums must reconcile"),
+    "unsupervised": (unsupervised_mod.unsupervised,
+                     "Deterministic PCA and k-means clustering for numeric data; no RNG or external dependencies"),
+    "timeseries_model": (timeseries_models_mod.timeseries_model,
+                         "Deterministic autoregressive and seasonal decomposition/forecast models; input order is chronological"),
+    "mixed_effects_regression": (mixed_effects_mod.mixed_effects_regression,
+                                  "Random-intercept Gaussian linear mixed-effects regression by group; deterministic ML/REML fit and explicit diagnostics"),
     "format_number": (lambda value, digits=2, rounding="half_even",
                       thousands=False, percent=False: {
                           "result": core.fmt(core.num(value), digits, rounding,
@@ -179,6 +188,108 @@ TOOLS = {
               "results as {\"$ref\": \"step_id.result\"} so intermediates "
               "never pass through the model; on_error stop|continue"),
 }
+
+# The direct registry preserves every legacy callable name for REST,
+# MCP tools/call and batch. MCP discovery defaults to domain families with
+# discriminated, operation-specific schemas; STATS_MCP_DISCOVERY_PROFILE=legacy
+# exposes the direct names for clients that need the original surface.
+LEGACY_TOOLS = dict(TOOLS)
+TOOL_FAMILIES = {
+    "math": ("evaluate", "arithmetic", "percent_ratio", "algebra",
+             "advanced_math", "exact", "symbolic", "format_number"),
+    "association_analysis": ("correlation", "regression", "logistic_regression",
+                             "multivariate_logistic_regression", "count_regression",
+                             "mixed_effects_regression", "compare"),
+    "time_analysis": ("timeseries", "dates", "timeseries_model"),
+    "physical_science": ("physics", "quantum_astro"),
+    "measurement": ("units", "currency"),
+    "signal_analysis": ("signal", "optimization"),
+    "board_analysis": ("board_template", "board_stats"),
+    "descriptive_statistics": ("describe", "distribution"),
+    "inferential_statistics": ("hypothesis", "power_analysis",
+                                "multiple_testing", "bayes", "meta_analysis",
+                                "survival"),
+    "evidence_metrics": ("diagnostic", "agreement", "uncertainty"),
+}
+for _family, _members in TOOL_FAMILIES.items():
+    TOOL_METADATA[_family]["properties"]["tool"]["enum"] = list(_members)
+TOOL_METADATA["board_analysis"]["annotations"]["openWorldHint"] = True
+
+def _family_dispatch(allowed, tool, arguments=None, **flat_arguments):
+    if not isinstance(tool, str) or tool not in allowed:
+        raise core.StatsError(f"tool must be one of {list(allowed)}")
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, dict):
+        raise core.StatsError("arguments must be a JSON object")
+    if arguments and flat_arguments:
+        raise core.StatsError("use either nested arguments or flat family "
+                              "fields, not both")
+    return _dispatch_direct(tool, {**arguments, **flat_arguments})
+
+def _family_tool(members):
+    def invoke(tool, arguments=None, **flat_arguments):
+        """Select a direct tool and pass its fields at the same level."""
+        return _family_dispatch(members, tool, arguments, **flat_arguments)
+    return invoke
+
+FAMILY_DESCRIPTIONS = {
+    "math": ("Exact and approximate mathematics. Select `evaluate` for a safe "
+             "expression, `arithmetic` for named numeric operations, `percent_ratio` "
+             "for rates/percentages, `algebra` or `symbolic` for symbolic work, "
+             "`advanced_math` for numerical calculus/vectors, `exact` for arbitrary "
+             "precision, or `format_number` for presentation. Symbolic operations "
+             "require the optional SymPy extra."),
+    "association_analysis": ("Assess relationships between observations or model "
+             "outcomes. Select `correlation` for pairwise association and its CIs, "
+             "`compare` for differences/ratios and their CIs, `regression` for OLS, "
+             "`logistic_regression` for one predictor, `multivariate_logistic_regression` "
+             "for several predictors, `count_regression` for count outcomes, or "
+             "`mixed_effects_regression` for grouped random-intercept outcomes."),
+    "time_analysis": ("Analyze ordered time-series values or explicit calendar dates. "
+             "Select `timeseries` for summaries/transforms/rolling/forecast basics, "
+             "`timeseries_model` for deterministic AR or seasonal models, and `dates` "
+             "for ISO date arithmetic. Dates and frequencies are caller-supplied; no "
+             "hidden current time or resampling is used."),
+    "physical_science": ("Deterministic physical-science calculations in SI units. "
+             "Select `physics` for classical mechanics, fluids, thermodynamics, waves, "
+             "optics, circuits and electromagnetism; use `quantum_astro` for quantum "
+             "relations, relativity and astronomy."),
+    "measurement": ("Convert physical units or perform caller-controlled currency "
+             "calculations. Select `units` for conversion/dimensional analysis or "
+             "`currency` for money math; exchange rates are supplied by the caller and "
+             "are never fetched."),
+    "signal_analysis": ("Analyze or fit signals and numeric functions. Select `signal` "
+             "for transforms, spectra, convolution, smoothing and filtering, or "
+             "`optimization` for deterministic fitting and constrained optimization."),
+    "board_analysis": ("Prepare or calculate board metrics. Select `board_template` "
+             "to generate a read-only SQL command, or `board_stats` to calculate "
+             "reconciled counts, percentages and deltas from supplied rows/counts. "
+             "Any configured board-query execution is read-only."),
+    "descriptive_statistics": ("Summarize observed numeric data or evaluate a named "
+             "probability distribution. Select `describe` for sample summaries, or "
+             "`distribution` for PMF/PDF/CDF/quantiles and distribution moments."),
+    "inferential_statistics": ("Use statistical inference methods. Select `hypothesis` "
+             "for tests and effect sizes, `power_analysis` for power/sample size, "
+             "`multiple_testing` to adjust p-values, `bayes` for posterior updates, "
+             "`meta_analysis` to pool caller-supplied study estimates, or `survival` "
+             "for Kaplan-Meier/log-rank/Cox analysis."),
+    "evidence_metrics": ("Quantify measurement uncertainty, inter-method agreement, or "
+             "diagnostic classification performance. Select `uncertainty` for propagated "
+             "input uncertainty, `agreement` for Bland-Altman/ICC, or `diagnostic` for "
+             "sensitivity/specificity and ROC/AUC."),
+}
+FAMILY_TOOLS = {name: (_family_tool(members), FAMILY_DESCRIPTIONS[name])
+                for name, members in TOOL_FAMILIES.items()}
+TOOLS = {**LEGACY_TOOLS, **FAMILY_TOOLS}
+
+def canonical_tool_registry():
+    grouped = {member for members in TOOL_FAMILIES.values() for member in members}
+    return {**FAMILY_TOOLS,
+            **{name: value for name, value in LEGACY_TOOLS.items()
+               if name not in grouped}}
+
+CANONICAL_TOOLS = canonical_tool_registry()
 
 # One worked example per tool, embedded in tools/list descriptions so
 # the calling model sees a valid call shape.  Every example is
@@ -247,6 +358,9 @@ EXAMPLES = {
                  "ics": {"x0": 0, "y0": 1}},
     "board_template": {"template": "done_open"},
     "board_stats": {"counts": {"done": 269, "open": 156}, "total": 425},
+    "unsupervised": {"op": "pca", "x": [[-1, -1], [0, 0], [1, 1]], "components": 1},
+    "timeseries_model": {"op": "ar_forecast", "values": [1, 2, 3, 4, 5, 6], "order": 1, "steps": 2},
+    "mixed_effects_regression": {"x": [[], [], [], [], [], []], "y": [1.8, 2.2, 2.0, 4.8, 5.2, 5.0], "groups": ["A", "A", "A", "B", "B", "B"]},
     "format_number": {"value": 1234.567, "digits": 2,
                       "thousands": True},
     "batch": {"steps": [
@@ -257,27 +371,139 @@ EXAMPLES = {
                        "a": {"$ref": "mean.mean"}, "b": 10}}]},
 }
 
-# Schemas are generated from each tool function's signature so
-# tools/list always matches the callable surface. Types stay
-# permissive (the core validates types/ranges and fails loud), and
-# additionalProperties stays open so new optional args don't need a
-# schema bump to be callable.
-def _schema(fn):
-    props, required = {}, []
-    for name, param in inspect.signature(fn).parameters.items():
-        if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
+# Model-facing schemas come from explicit metadata, including parameters
+# hidden behind **kwargs. Tool metadata is validated against the full callable
+# registry at import time so new operations cannot silently ship undocumented.
+_METADATA_ERRORS = validate_metadata(set(TOOLS))
+if _METADATA_ERRORS:
+    raise RuntimeError("invalid tool metadata: " + "; ".join(_METADATA_ERRORS))
+
+
+def _required_for_operation(meta, operation, properties):
+    """Return only safely inferable required fields from curated metadata.
+
+    Alternative requirements (e.g. ``a and b or values``) are deliberately
+    left as a prose constraint unless an explicit JSON Schema branch exists.
+    This avoids telling clients that valid alternatives are invalid.
+    """
+    requirements = meta.get("op_requirements", {})
+    for operation_group, requirement in requirements.items():
+        if operation not in operation_group.split("/"):
             continue
-        props[name] = {}
-        if param.default is param.empty:
-            required.append(name)
-    schema = {"type": "object", "properties": props,
-              "additionalProperties": True}
-    if required:
-        schema["required"] = required
+        text = requirement.lower().split(";", 1)[0]
+        if " or " in text or "operation-specific" in text or "optional" in text:
+            return []
+        words = [word.strip(" ,.;()") for word in text.replace(" and ", ",").split(",")]
+        names = [word for word in words if word in properties]
+        if names and len(names) == len(words):
+            return names
+    return []
+
+
+def _add_operation_constraints(name, schema):
+    """Represent documented operation-level requirements in JSON Schema."""
+    properties = schema.get("properties", {})
+    op = properties.get("op")
+    if not isinstance(op, dict) or not isinstance(op.get("enum"), list):
+        return schema
+    conditions = []
+    for operation in op["enum"]:
+        required = _required_for_operation(TOOL_METADATA[name], operation,
+                                           properties)
+        if required:
+            conditions.append({
+                "if": {"properties": {"op": {"const": operation}},
+                       "required": ["op"]},
+                "then": {"required": required},
+            })
+    if conditions:
+        schema = dict(schema)
+        schema["allOf"] = conditions
+    if name == "regression":
+        # The implementation accepts either simple/polynomial x or multiple
+        # predictors X, always paired with y. Both are valid model forms.
+        schema = dict(schema)
+        schema["anyOf"] = [{"required": ["x", "y"]},
+                           {"required": ["X", "y"]}]
     return schema
 
 
-SCHEMAS = {name: _schema(fn) for name, (fn, _) in TOOLS.items()}
+LEGACY_SCHEMAS = {
+    name: _add_operation_constraints(
+        name, build_schema(fn, TOOL_METADATA[name], name=name))
+    for name, (fn, _) in LEGACY_TOOLS.items()
+}
+
+
+def _family_schema(family, members):
+    branches = []
+    root_properties = {
+        "tool": {"type": "string", "enum": list(members),
+                 "description": TOOL_METADATA[family]["properties"]["tool"]["description"]}
+    }
+    variants = {}
+    for name in members:
+        branch_schema = LEGACY_SCHEMAS[name]
+        branch_properties = {
+            "tool": {"type": "string", "const": name,
+                     "description": TOOL_METADATA[name]["description"]},
+            **branch_schema.get("properties", {}),
+        }
+        branch = {
+            "type": "object",
+            "properties": branch_properties,
+            "required": ["tool", *branch_schema.get("required", [])],
+            "additionalProperties": False,
+        }
+        if branch_schema.get("allOf"):
+            branch["allOf"] = branch_schema["allOf"]
+        if branch_schema.get("anyOf"):
+            branch["anyOf"] = branch_schema["anyOf"]
+        branches.append(branch)
+        for prop_name, spec in branch_schema.get("properties", {}).items():
+            variants.setdefault(prop_name, []).append(spec)
+    for prop_name, specs in variants.items():
+        unique = []
+        for spec in specs:
+            if spec not in unique:
+                unique.append(spec)
+        if len(unique) == 1:
+            root_properties[prop_name] = unique[0]
+        else:
+            descriptions = sorted({spec.get("description", "") for spec in unique
+                                   if spec.get("description")})
+            root_properties[prop_name] = {
+                "anyOf": unique,
+                "description": "Operation-specific parameter. " +
+                               " / ".join(descriptions),
+            }
+    schema = {
+        "type": "object", "properties": root_properties,
+        "required": ["tool"], "oneOf": branches,
+        "additionalProperties": False,
+        "description": TOOL_METADATA[family]["description"] + " " +
+                       TOOL_METADATA[family]["usage"],
+    }
+    return schema
+
+
+SCHEMAS = {**LEGACY_SCHEMAS,
+           **{name: _family_schema(name, members)
+              for name, members in TOOL_FAMILIES.items()}}
+
+_FAMILY_EXAMPLE_TOOLS = {
+    "math": "evaluate", "association_analysis": "correlation",
+    "time_analysis": "timeseries", "physical_science": "physics",
+    "measurement": "units", "signal_analysis": "signal",
+    "board_analysis": "board_stats", "descriptive_statistics": "describe",
+    "inferential_statistics": "hypothesis", "evidence_metrics": "diagnostic",
+}
+DISCOVERY_EXAMPLES = {name: EXAMPLES[name] for name in CANONICAL_TOOLS
+                      if name in EXAMPLES}
+DISCOVERY_EXAMPLES.update({
+    family: {"tool": tool, **EXAMPLES[tool]}
+    for family, tool in _FAMILY_EXAMPLE_TOOLS.items()})
+EXAMPLES.update(DISCOVERY_EXAMPLES)
 
 class ConfigError(ValueError):
     """Invalid operator configuration; startup must fail cleanly."""
@@ -302,6 +528,7 @@ class Config:
     timeout_sec: float = 35.0
     memory_mb: int = 512
     read_timeout_sec: float = 10.0
+    discovery_profile: str = "canonical"
 
 
 def _env_int(env, name, default, lo, hi):
@@ -413,7 +640,12 @@ def load_config(env=None):
         memory_mb=_env_int(env, "STATS_MCP_MEMORY_MB", 512, 64, 8192),
         read_timeout_sec=_env_float(
             env, "STATS_MCP_READ_TIMEOUT_SEC", 10.0, 0.1, 120.0),
+        discovery_profile=(env.get("STATS_MCP_DISCOVERY_PROFILE", "canonical")
+                           .strip().lower()),
     )
+    if config.discovery_profile not in ("canonical", "legacy"):
+        raise ConfigError("invalid STATS_MCP_DISCOVERY_PROFILE: expected "
+                          "canonical or legacy")
     return config
 
 
@@ -585,11 +817,25 @@ def handle_rpc(body, config=None):
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": [{"name": n,
-                              "description": d + " Example: " +
-                              json.dumps(EXAMPLES[n]),
-                              "inputSchema": SCHEMAS[n]}
-                             for n, (_, d) in sorted(TOOLS.items())]})
+        cfg = config or get_config()
+        listed = (CANONICAL_TOOLS if cfg.discovery_profile == "canonical"
+                  else LEGACY_TOOLS)
+        tools = []
+        for n, (_, _short_description) in sorted(listed.items()):
+            meta = TOOL_METADATA[n]
+            description = (meta["description"] + "\n\nUse: " +
+                           meta["usage"] + "\n\nOutput: " +
+                           meta["output"] +
+                           (("\n\nAvoid: " + meta["avoid"])
+                            if meta.get("avoid") else "") +
+                           "\n\nExample: " +
+                           json.dumps(DISCOVERY_EXAMPLES[n]
+                                      if n in CANONICAL_TOOLS else EXAMPLES[n]))
+            tools.append({"name": n, "description": description,
+                          "inputSchema": SCHEMAS[n],
+                          "outputSchema": meta["output_schema"],
+                          "annotations": meta["annotations"]})
+        return ok({"tools": tools})
     if method == "tools/call":
         name, arguments = params.get("name"), params.get("arguments")
         if not isinstance(name, str) or not name:
@@ -713,7 +959,10 @@ class Handler(BaseHTTPRequestHandler):
         if urlparse(self.path).path == "/healthz":
             return self.reply(200, {"ok": True, "service": "stats-mcp",
                                     "version": VERSION,
-                                    "tools": sorted(TOOLS),
+                                    "tools": sorted(
+                                        CANONICAL_TOOLS
+                                        if self.config.discovery_profile == "canonical"
+                                        else LEGACY_TOOLS),
                                     "auth": bool(self.config.tokens)})
         self.reply(404, {"error": "POST /mcp or /v1/tools/<name>"})
 

@@ -41,12 +41,12 @@ class Examples(unittest.TestCase):
             {"method": "tools/list", "id": 1})
         self.assertEqual(status, 200)
         tools = payload["result"]["tools"]
-        self.assertEqual(len(tools), len(server.TOOLS))
+        self.assertEqual(len(tools), len(server.CANONICAL_TOOLS))
         for tool in tools:
             self.assertIn("Example: ", tool["description"])
             example = tool["description"].split("Example: ", 1)[1]
             self.assertEqual(json.loads(example),
-                             server.EXAMPLES[tool["name"]])
+                             server.DISCOVERY_EXAMPLES[tool["name"]])
 
 
 if __name__ == "__main__":
