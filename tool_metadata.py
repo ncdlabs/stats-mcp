@@ -361,7 +361,7 @@ for _name, _fields in {
     },
     "compsci": {"algorithm": "Algorithm or sorting method identifier.", "cidr": "IPv4 address and prefix length in CIDR notation.", "text": "Text for entropy or checksum calculations.", "f": "First complexity expression.", "g": "Second complexity expression.", "from_unit": "Source storage unit.", "to_unit": "Destination storage unit."},
     "exact": {"operation": "Arithmetic operator name in decimal/fraction arithmetic.", "variables": "Mapping of exact variable values for decimal evaluation."},
-    "symbolic": {"side": "Limit direction as accepted by symbolic computation.", "dependent": "Dependent-variable name for an ODE.", "rhs": "Right-hand-side expression.", "expr": "Alias for expression."},
+    "symbolic": {"side": "Limit direction as accepted by symbolic computation.", "dependent": "Dependent-variable name for an ODE.", "expr": "Alias for expression."},
 }.items():
     for _field, _desc in _fields.items():
         _typ = ("array" if _field in ("p", "q", "vectors", "y") else "object" if _field == "variables" else "string")
@@ -390,6 +390,7 @@ for _field in ("groups", "moduli", "remainders"):
     _prop("exact", _field, "Exact integer operands, including decimal integer text, for the selected operation.", "array", items={"type": ["number", "string"]})
 for _field in ("coefficient", "radicand", "value"):
     _prop("exact", _field, "Exact numeric operand as JSON number or decimal/rational text.", ["number", "string"])
+_prop("symbolic", "rhs", "Right-hand-side expression or numeric value in an equation.", ["string", "number"])
 _prop("symbolic", "timeout", "Maximum symbolic execution time in seconds; must be positive and at most 60.", "number", exclusiveMinimum=0, maximum=60, default=30.0)
 _prop("timeseries_model", "order", "Autoregressive order, 1..12; must leave sufficient residual degrees of freedom.", "integer", minimum=1, maximum=12)
 _prop("timeseries_model", "steps", "Forecast horizon, zero through 1000; decomposition uses zero.", "integer", minimum=0, maximum=1000, default=0)

@@ -127,6 +127,7 @@ class ToolMetadataTests(unittest.TestCase):
         self.assertFalse(server.SCHEMAS["units"]["additionalProperties"])
         self.assertEqual(server.SCHEMAS["plot"]["properties"]["spec"]["type"], ["object", "string"])
         self.assertIn("array", server.SCHEMAS["regression"]["properties"]["predict"]["type"])
+        self.assertIn("number", server.SCHEMAS["symbolic"]["properties"]["rhs"]["type"])
         branches = {b["properties"]["tool"]["const"]: b for b in server.SCHEMAS["signal_analysis"]["oneOf"]}
         self.assertNotIn("minimize", branches["signal"]["properties"]["op"]["enum"])
         self.assertIn("minimize", branches["optimization"]["properties"]["op"]["enum"])
