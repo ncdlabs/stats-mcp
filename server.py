@@ -30,7 +30,7 @@ try:
 except ImportError:  # pragma: no cover - Windows
     resource = None
 
-VERSION = "1.4.0"
+VERSION = "2.0.0"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import algebra as algebra_mod  # noqa: E402
@@ -59,7 +59,7 @@ import agreement as agreement_mod  # noqa: E402
 import count_regression as count_regression_mod  # noqa: E402
 import diagnostic as diagnostic_mod  # noqa: E402
 import meta_analysis as meta_analysis_mod  # noqa: E402
-from tool_metadata import (TOOL_METADATA, build_schema, validate_metadata)  # noqa: E402
+from tool_metadata import (TOOL_METADATA, build_schema, validate_metadata, CANONICAL_OPERATION_ENUMS)  # noqa: E402
 import unsupervised as unsupervised_mod  # noqa: E402
 import timeseries_models as timeseries_models_mod  # noqa: E402
 import mixed_effects as mixed_effects_mod  # noqa: E402
@@ -404,10 +404,9 @@ def _add_operation_constraints(name, schema):
     """Represent documented operation-level requirements in JSON Schema."""
     properties = schema.get("properties", {})
     op = properties.get("op")
-    if not isinstance(op, dict) or not isinstance(op.get("enum"), list):
-        return schema
+    operations = op.get("enum", []) if isinstance(op, dict) else []
     conditions = []
-    for operation in op["enum"]:
+    for operation in operations:
         required = _required_for_operation(TOOL_METADATA[name], operation,
                                            properties)
         if required:
@@ -453,8 +452,11 @@ def _family_schema(family, members):
             "type": "object",
             "properties": branch_properties,
             "required": ["tool", *branch_schema.get("required", [])],
-            "additionalProperties": False,
+            "additionalProperties": branch_schema.get("additionalProperties", False),
         }
+        if name in CANONICAL_OPERATION_ENUMS:
+            branch_properties["op"] = {**branch_properties["op"],
+                                        "enum": CANONICAL_OPERATION_ENUMS[name]}
         if branch_schema.get("allOf"):
             branch["allOf"] = branch_schema["allOf"]
         if branch_schema.get("anyOf"):
@@ -462,12 +464,17 @@ def _family_schema(family, members):
         branches.append(branch)
         for prop_name, spec in branch_schema.get("properties", {}).items():
             variants.setdefault(prop_name, []).append(spec)
+    open_branches = [branch for branch in branches if branch["additionalProperties"]]
     for prop_name, specs in variants.items():
         unique = []
         for spec in specs:
             if spec not in unique:
                 unique.append(spec)
-        if len(unique) == 1:
+        # A permissive branch may legitimately use an otherwise-known key
+        # in a different shape. Branches, not the summary, enforce this.
+        if any(prop_name not in branch["properties"] for branch in open_branches):
+            root_properties[prop_name] = {"description": "Operation-specific parameter; see the selected tool branch. " + " / ".join(sorted({spec.get("description", "") for spec in unique}))}
+        elif len(unique) == 1:
             root_properties[prop_name] = unique[0]
         else:
             descriptions = sorted({spec.get("description", "") for spec in unique
@@ -480,12 +487,28 @@ def _family_schema(family, members):
     schema = {
         "type": "object", "properties": root_properties,
         "required": ["tool"], "oneOf": branches,
-        "additionalProperties": False,
+        "additionalProperties": bool(open_branches),
         "description": TOOL_METADATA[family]["description"] + " " +
                        TOOL_METADATA[family]["usage"],
     }
     return schema
 
+
+# Family output descriptions reflect the actual optional result fields of
+# their constituent tools.  A shared field may have multiple valid shapes.
+for _family, _members in TOOL_FAMILIES.items():
+    _output_variants = {}
+    for _member in _members:
+        for _field, _spec in TOOL_METADATA[_member]["output_schema"]["properties"].items():
+            _variants = _output_variants.setdefault(_field, [])
+            if _spec not in _variants:
+                _variants.append(_spec)
+    TOOL_METADATA[_family]["output_schema"]["properties"] = {
+        _field: _specs[0] if len(_specs) == 1 else {
+            "anyOf": _specs,
+            "description": "Selected operation's result field: " + _field.replace("_", " "),
+        } for _field, _specs in _output_variants.items()
+    }
 
 SCHEMAS = {**LEGACY_SCHEMAS,
            **{name: _family_schema(name, members)

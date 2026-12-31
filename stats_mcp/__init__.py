@@ -12,4 +12,4 @@ _here = _os.path.dirname(_os.path.abspath(__file__))
 if _here not in _sys.path:
     _sys.path.insert(0, _here)
 
-__version__ = "1.4.0"
+__version__ = "2.0.0"
