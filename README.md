@@ -346,7 +346,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 593 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 599 known-value tests
 # Optional release audit (install jsonschema in a development-only virtual environment)
 python3 scripts/audit_tool_schemas.py
 ```

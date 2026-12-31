@@ -8,7 +8,7 @@ runners is minutes-slow). Kubeconfig from KUBECONFIG env (Actions
 secret, SA scoped to mcp-demo namespace). Rollback: patch deployment
 volume back to previous stats-demo-code-<sha12> (last 3 kept).
 """
-import base64, glob, json, os, re, ssl, sys, tempfile, time, urllib.request
+import base64, glob, json, math, os, re, ssl, sys, tempfile, time, urllib.request
 
 NS = "mcp-demo"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,30 +45,75 @@ class K8s:
         except urllib.error.HTTPError as e:
             raise SystemExit(f"k8s {method} {path}: {e.code} {e.read()[:400]!r}")
 
+def discovery_contract(server, env):
+    """Use the same normalized profile for expected tools and pod config."""
+    profile = server.load_config({
+        "STATS_MCP_DISCOVERY_PROFILE": env.get("STATS_MCP_DISCOVERY_PROFILE", "canonical")
+    }).discovery_profile
+    tools = server.CANONICAL_TOOLS if profile == "canonical" else server.LEGACY_TOOLS
+    return profile, frozenset(tools)
+
+
 def smoke(base, expect_version, expect_tools):
     def post(payload):
         req = urllib.request.Request(base + "/mcp",
             data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json"})
-        return json.load(urllib.request.urlopen(req, timeout=10))
-    init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    ver = init["result"]["serverInfo"]["version"]
-    tools = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-    n = len(tools["result"]["tools"])
-    calc = post({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
-        {"name": "evaluate", "arguments": {"expression": "269/425*100", "digits": 1}}})
-    assert "63.3" in json.dumps(calc), calc
-    assert ver == expect_version and n == expect_tools, (ver, n)
-    print(f"smoke {base}: version={ver} tools={n} calc_ok=True")
+        with urllib.request.urlopen(req, timeout=10) as response:
+            reply = json.load(response)
+        if (not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0"
+                or reply.get("id") != payload["id"] or "error" in reply
+                or not isinstance(reply.get("result"), dict)):
+            raise SystemExit(f"invalid smoke response to {payload['method']}")
+        return reply["result"]
 
-def patch_deploy(k, deploy, cm, sha):
+    init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    info = init.get("serverInfo")
+    if not isinstance(info, dict) or info.get("version") != expect_version:
+        raise SystemExit(f"smoke version mismatch: expected {expect_version}, got {info!r}")
+    listing = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    tools = listing.get("tools")
+    if not isinstance(tools, list) or any(not isinstance(item, dict) or
+            not isinstance(item.get("name"), str) for item in tools):
+        raise SystemExit("smoke tools/list returned invalid entries")
+    names = [item["name"] for item in tools]
+    actual, expected = set(names), set(expect_tools)
+    if len(names) != len(expected) or actual != expected:
+        raise SystemExit(f"smoke tools/list mismatch: expected {len(expected)} tools, "
+                         f"got {len(names)}; missing={sorted(expected - actual)}, "
+                         f"unexpected={sorted(actual - expected)}, "
+                         f"duplicates={len(names) - len(actual)}")
+
+    def calculate(mid, name, arguments):
+        calc = post({"jsonrpc": "2.0", "id": mid, "method": "tools/call", "params":
+                     {"name": name, "arguments": arguments}})
+        content = calc.get("structuredContent")
+        raw = content.get("result") if isinstance(content, dict) else None
+        if (calc.get("isError") is not False or not isinstance(content, dict)
+                or isinstance(raw, bool) or not isinstance(raw, (int, float))
+                or not math.isclose(raw, 269 / 425 * 100, rel_tol=1e-12)
+                or content.get("formatted") != "63.3"):
+            raise SystemExit(f"smoke calculation failed for {name}")
+
+    arguments = {"expression": "269/425*100", "digits": 1}
+    # Verify an actual discoverable tool, and on the canonical profile verify
+    # that legacy direct calls remain compatible too.
+    if "math" in expected:
+        calculate(3, "math", {"tool": "evaluate", **arguments})
+        calculate(4, "evaluate", arguments)
+    else:
+        calculate(3, "evaluate", arguments)
+    print(f"smoke {base}: version={expect_version} tools={len(names)} calc_ok=True")
+
+def patch_deploy(k, deploy, cm, sha, profile):
     patch = {"spec": {"template": {
         "metadata": {"annotations": {"stats-mcp/sha": sha}},
         "spec": {"volumes": [{"name": "code", "configMap": {"name": cm}}],
                  "containers": [{"name": "stats-demo", "env": [
                      {"name": "PYTHONDONTWRITEBYTECODE", "value": "1"},
                      {"name": "STATS_MCP_HOST", "value": "0.0.0.0"},
-                     {"name": "STATS_MCP_ALLOW_UNAUTHENTICATED", "value": "1"}]}]}}}}
+                     {"name": "STATS_MCP_ALLOW_UNAUTHENTICATED", "value": "1"},
+                     {"name": "STATS_MCP_DISCOVERY_PROFILE", "value": profile}]}]}}}}
     k.call("PATCH", f"/apis/apps/v1/namespaces/{NS}/deployments/{deploy}",
            patch, "application/strategic-merge-patch+json")
     deadline = time.time() + 240
@@ -89,6 +134,7 @@ def main():
         f"git -C {ROOT} rev-parse HEAD").read().strip()
     sys.path.insert(0, ROOT)
     import server
+    profile, expected_tools = discovery_contract(server, os.environ)
     k = K8s(os.environ["KUBECONFIG"])
     cm = cm_name(sha)
     data = {f: open(os.path.join(ROOT, f), encoding="utf-8").read()
@@ -101,10 +147,10 @@ def main():
            "?fieldManager=stats-deploy&force=true",
            manifest, "application/apply-patch+yaml")
     print(f"applied {cm} ({len(data)} files)")
-    patch_deploy(k, "stats-demo-staging", cm, sha)
+    patch_deploy(k, "stats-demo-staging", cm, sha, profile)
     smoke(f"http://stats-demo-staging.{NS}.svc.cluster.local:8080",
-          server.VERSION, len(server.TOOLS))
-    patch_deploy(k, "stats-demo", cm, sha)
+          server.VERSION, expected_tools)
+    patch_deploy(k, "stats-demo", cm, sha, profile)
     out = k.call("GET", f"/api/v1/namespaces/{NS}/configmaps"
                  "?labelSelector=app%3Dstats-demo-code")
     items = sorted(out["items"], key=lambda c: c["metadata"]["creationTimestamp"])
