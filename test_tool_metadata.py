@@ -1,0 +1,78 @@
+"""Coverage and contract tests for model-facing tool descriptors."""
+
+import inspect
+import unittest
+
+import server
+from tool_metadata import TOOL_METADATA, build_schema, validate_metadata
+
+
+class ToolMetadataTests(unittest.TestCase):
+    def test_metadata_covers_exact_live_registry(self):
+        planned = {"mixed_effects_regression", "unsupervised", "timeseries_model",
+                   "time_analysis", "physical_science", "measurement",
+                   "signal_analysis", "board_analysis", "math",
+                   "association_analysis", "descriptive_statistics",
+                   "inferential_statistics", "evidence_metrics"}
+        self.assertEqual([], validate_metadata(set(server.TOOLS) | planned))
+
+    def test_every_tool_builds_closed_descriptive_input_schema(self):
+        for name, (fn, _) in server.TOOLS.items():
+            with self.subTest(tool=name):
+                meta = TOOL_METADATA[name]
+                schema = build_schema(fn, meta, name=name)
+                self.assertEqual("object", schema["type"])
+                self.assertFalse(schema["additionalProperties"])
+                self.assertIsInstance(schema["properties"], dict)
+                self.assertTrue(schema["properties"])
+                for prop_name, spec in schema["properties"].items():
+                    self.assertIn("type", spec, f"{name}.{prop_name}")
+                    self.assertTrue(spec.get("description"), f"{name}.{prop_name}")
+                self.assertEqual(meta["output_schema"]["type"], "object")
+                self.assertTrue(meta["usage"])
+                self.assertTrue(meta["output"])
+                self.assertTrue(meta["annotations"]["readOnlyHint"])
+                self.assertFalse(meta["annotations"]["destructiveHint"])
+
+    def test_known_examples_have_schema_properties(self):
+        for name, arguments in server.EXAMPLES.items():
+            with self.subTest(tool=name):
+                schema = build_schema(server.TOOLS[name][0], TOOL_METADATA[name])
+                self.assertLessEqual(set(arguments), set(schema["properties"]))
+                self.assertLessEqual(set(schema.get("required", [])), set(arguments))
+
+    def test_op_based_kwargs_tools_advertise_valid_enums(self):
+        for name in ("physics", "quantum_astro", "advanced_math", "compsci",
+                     "exact", "chemistry", "signal", "optimization", "symbolic",
+                     "unsupervised", "timeseries_model"):
+            with self.subTest(tool=name):
+                ops = TOOL_METADATA[name]["properties"]["op"].get("enum")
+                self.assertTrue(ops)
+                self.assertEqual(len(ops), len(set(ops)))
+
+    def test_required_metadata_does_not_overstate_op_dependent_arguments(self):
+        for name, meta in TOOL_METADATA.items():
+            if name not in server.TOOLS:
+                continue
+            schema = build_schema(server.TOOLS[name][0], meta)
+            for required in schema.get("required", []):
+                self.assertIn(required, schema["properties"])
+        self.assertEqual(["op"], TOOL_METADATA["agreement"]["required"])
+        self.assertIn("bland_altman", TOOL_METADATA["agreement"]["op_requirements"])
+
+    def test_conditional_side_effect_annotations_are_conservative(self):
+        self.assertTrue(TOOL_METADATA["board_stats"]["annotations"]["openWorldHint"])
+        self.assertTrue(TOOL_METADATA["batch"]["annotations"]["openWorldHint"])
+        self.assertFalse(TOOL_METADATA["evaluate"]["annotations"]["openWorldHint"])
+
+    def test_fallback_covers_required_signature_parameters(self):
+        for name, (fn, _) in server.TOOLS.items():
+            schema = build_schema(fn, TOOL_METADATA[name])
+            for param_name, param in inspect.signature(fn).parameters.items():
+                if param.kind in (param.VAR_KEYWORD, param.VAR_POSITIONAL):
+                    continue
+                self.assertIn(param_name, schema["properties"])
+
+
+if __name__ == "__main__":
+    unittest.main()
