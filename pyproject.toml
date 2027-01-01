@@ -113,3 +113,4 @@ packages = ["stats_mcp"]
 "server.json" = "server.json"
 "test_packaging.py" = "test_packaging.py"
 ".github/workflows/publish-pypi.yml" = ".github/workflows/publish-pypi.yml"
+"assets/stats-mcp-logo.png" = "assets/stats-mcp-logo.png"

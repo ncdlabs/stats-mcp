@@ -1,5 +1,7 @@
 # stats-mcp — deterministic science & math for LLM agents
 
+![Stats MCP logo](https://raw.githubusercontent.com/ncdlabs/stats-mcp/main/assets/stats-mcp-logo.png)
+
 [![CI](https://github.com/ncdlabs/stats-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ncdlabs/stats-mcp/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/stats-mcp)](https://pypi.org/project/stats-mcp/)
 [![Python](https://img.shields.io/pypi/pyversions/stats-mcp)](https://pypi.org/project/stats-mcp/)
@@ -347,7 +349,7 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 599 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 600 known-value tests
 # Optional release audit (install jsonschema in a development-only virtual environment)
 python3 scripts/audit_tool_schemas.py
 ```
