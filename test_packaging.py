@@ -5,6 +5,7 @@ import ast
 import json
 import os
 import re
+import struct
 import tomllib
 import unittest
 
@@ -71,6 +72,29 @@ class PackagingTest(unittest.TestCase):
         self.assertIn(
             f"<!-- mcp-name: {self.server_json['name']} -->", self.readme)
         self.assertNotIn("<this-repo>", self.readme)
+
+    def test_readme_logo_and_sdist_asset(self):
+        logo_url = (
+            "https://raw.githubusercontent.com/ncdlabs/stats-mcp/main/"
+            "assets/stats-mcp-logo.png")
+        self.assertIn(f"![Stats MCP logo]({logo_url})", self.readme)
+
+        with open(os.path.join(ROOT, "assets", "stats-mcp-logo.png"),
+                  "rb") as fh:
+            png = fh.read()
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(png[12:16], b"IHDR")
+        self.assertEqual(struct.unpack(">I", png[8:12])[0], 13)
+        width, height, _, color_type, _, _, _ = struct.unpack(
+            ">IIBBBBB", png[16:29])
+        self.assertEqual((width, height), (2017, 780))
+        self.assertEqual(color_type, 6)  # RGBA includes alpha.
+
+        sdist_force = self.pyproject["tool"]["hatch"]["build"]["targets"][
+            "sdist"]["force-include"]
+        self.assertEqual(
+            sdist_force["assets/stats-mcp-logo.png"],
+            "assets/stats-mcp-logo.png")
 
     def test_pypi_auto_publish_workflow(self):
         # Push to main -> tests -> publish, tokenless. The workflow
