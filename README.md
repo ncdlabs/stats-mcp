@@ -6,6 +6,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![MCP](https://img.shields.io/badge/MCP-server-4a7dff)](https://modelcontextprotocol.io)
 [![Dependencies](https://img.shields.io/badge/dependencies-stdlib--only-brightgreen)](#quick-start)
+[![stats-mcp MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/ncdlabs/stats-mcp/badges/score.svg)](https://glama.ai/mcp/servers/ncdlabs/stats-mcp)
 
 <!-- mcp-name: io.github.ncdlabs/stats-mcp -->
 
