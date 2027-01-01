@@ -6,6 +6,10 @@ versioning is [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+- GitHub releases are created after successful PyPI publication and
+  successful public CI on the exact same main commit; immutable tags
+  are checked and never overwritten.
+
 ## [2.0.0] - 2026-12-31
 
 ### Changed

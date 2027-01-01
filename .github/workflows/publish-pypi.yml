@@ -126,3 +126,43 @@ jobs:
           path: dist/
       - name: Publish to PyPI (Trusted Publishing, no token)
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: Create GitHub Release
+    needs: [build, publish]
+    # PyPI publish must succeed for a new version. For an immutable version,
+    # publish is skipped and the helper verifies the release tag's source.
+    # Manual runs are permitted only from trusted main, never from a PR or
+    # another branch.
+    if: >-
+      always() &&
+      needs.build.result == 'success' &&
+      (needs.publish.result == 'success' ||
+       (needs.publish.result == 'skipped' &&
+        needs.build.outputs.publish == 'false')) &&
+      ((github.event_name == 'push' &&
+        github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify public CI and create release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_NEW_VERSION: ${{ needs.build.outputs.publish }}
+        run: python scripts/github_release.py

@@ -96,6 +96,23 @@ class PackagingTest(unittest.TestCase):
         self.assertNotIn("secrets.", wf)
         self.assertNotIn("password:", wf)
 
+    def test_github_release_isolated_and_gated(self):
+        wf = _read(os.path.join(
+            ".github", "workflows", "publish-pypi.yml"))
+        self.assertIn("github-release:", wf)
+        self.assertIn("needs: [build, publish]", wf)
+        self.assertIn("needs.publish.result == 'success'", wf)
+        self.assertIn("github.ref == 'refs/heads/main'", wf)
+        self.assertIn("contents: write", wf)
+        self.assertIn("actions: read", wf)
+        self.assertIn("PUBLISH_NEW_VERSION:", wf)
+        self.assertIn("ref: ${{ github.sha }}", wf)
+        # The workflow remains globally read-only; only PyPI receives OIDC.
+        self.assertIn("permissions:\n  contents: read", wf)
+        self.assertIn("id-token: write", wf)
+        self.assertEqual(wf.count("id-token: write"), 1)
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", wf)
+
     def test_readme_test_count_matches_suite(self):
         match = re.search(r"# (\d+) known-value tests", self.readme)
         self.assertIsNotNone(match)

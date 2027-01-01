@@ -347,10 +347,17 @@ hand-computed.
 ## Development
 
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 599 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 614 known-value tests
+python3 -m unittest -v test_github_release      # offline release-helper regressions
 # Optional release audit (install jsonschema in a development-only virtual environment)
 python3 scripts/audit_tool_schemas.py
 ```
+
+For a new PyPI version, the release workflow verifies successful public CI for
+the exact source SHA before publishing or accepting an existing GitHub release.
+When the version is already on PyPI, the no-op path instead requires the stable
+release tag to resolve to source whose `pyproject.toml` declares that same
+version; this check is read-only and never retags an existing release.
 
 Tests pin special functions and statistics against independently
 known values; add a known-value test with any new tool or op. See

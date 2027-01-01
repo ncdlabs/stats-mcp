@@ -58,6 +58,16 @@ check`, and upload via PyPI Trusted Publishing (OIDC, no stored
 token). PyPI versions are immutable, so a push without a version bump
 is a green no-op. To release: `python3 scripts/bump_version.py minor --apply` (updates
 every pinned version and rolls the changelog), then merge to main.
+
+After a new version publishes successfully, the workflow waits up to
+30 minutes for the public `CI` workflow to succeed on that exact main
+commit, then creates the stable GitHub release `vX.Y.Z` from the same
+SHA with notes from that version's changelog section and a PyPI link.
+Existing tags are never moved. If PyPI already has the version, the
+workflow only verifies that its stable GitHub release exists; it will
+not tag the current source for an older artifact. A failed release step
+can be rerun after publish and CI succeed.
+
 ## Auto-maintenance and releases
 
 - **Dependency bumps:** Renovate (`renovate.json`) groups Actions and
@@ -73,8 +83,8 @@ every pinned version and rolls the changelog), then merge to main.
   updates every pinned version (pyproject, `server.py`,
   `stats_mcp/__init__.py`, `server.json`) and rolls the changelog's
   Unreleased section into a dated release section. Dry run by
-  default. Then tests, PR, merge, tag `vX.Y.Z`; the mirror and PyPI
-  publish follow `main`.
-- **Release notes:** GitHub groups PRs by label
-  (`.github/release.yml`) when a release is cut from a tag;
-  `CHANGELOG.md` stays the human record.
+  default. Then tests, PR, and merge; the Gitea mirror to GitHub
+  triggers PyPI publication and the matching GitHub release. Do not
+  manually create or move the version tag.
+- **Release notes:** the workflow publishes the matching version's
+  `CHANGELOG.md` section. The changelog stays the human record.
