@@ -1,0 +1,109 @@
+name: Deploy authenticated Stats MCP release
+
+# Public GitHub releases can be created by GITHUB_TOKEN, which does not reliably
+# trigger downstream GitHub workflows. Poll the authoritative published release
+# from private protected main; no Kubernetes credentials on the public mirror.
+# A draft/prerelease, unmatched commit or unverified image is never deployed.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      retry_failed:
+        description: Retry a previously rolled-back exact release
+        type: boolean
+        default: false
+
+concurrency:
+  group: stats-mcp-release-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && vars.STATS_MCP_RELEASE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      found: ${{ steps.release.outputs.found }}
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
+      digest: ${{ steps.release.outputs.digest }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve published release and verify exact multiarch image provenance
+        id: release
+        run: python3 scripts/deploy_release.py resolve --output "$GITHUB_OUTPUT"
+      - name: Check whether the exact release needs deployment (read only)
+        if: steps.release.outputs.found == 'true'
+        id: plan
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_STATS_MCP }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          RELEASE_DIGEST: ${{ steps.release.outputs.digest }}
+          RETRY_FAILED: ${{ github.event_name == 'workflow_dispatch' && inputs.retry_failed == true }}
+        run: |
+          set -eu
+          command -v kubectl >/dev/null
+          if [ -z "$KUBECONFIG_B64" ]; then echo 'Missing scoped Stats MCP deployment credential'; exit 1; fi
+          umask 077
+          KUBECONFIG=$(mktemp)
+          export KUBECONFIG
+          trap 'rm -f "$KUBECONFIG"' EXIT
+          printf '%s' "$KUBECONFIG_B64" | base64 -d > "$KUBECONFIG"
+          unset KUBECONFIG_B64
+          if [ "$RETRY_FAILED" = true ]; then set -- --retry-failed; else set --; fi
+          python3 scripts/deploy_release.py plan --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" --digest "$RELEASE_DIGEST" --output "$GITHUB_OUTPUT" "$@"
+  test:
+    needs: verify
+    if: needs.verify.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test exact released source without cluster credentials
+        env:
+          RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          set -eu
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          git archive "$RELEASE_SHA" | tar -xf - -C "$work"
+          cd "$work"
+          python3 scripts/update_readme_tools.py --check
+          python3 -m unittest discover -p 'test_*.py'
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"269/425*100","digits":1}}}' | python3 server.py --stdio > "$work/smoke.json"
+          grep -q '63.3' "$work/smoke.json"
+  deploy:
+    needs: [verify, test]
+    if: needs.verify.outputs.deploy == 'true' && github.ref == 'refs/heads/main' && vars.STATS_MCP_RELEASE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Deploy exact image and authenticate smoke every replica; rollback on failure
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_STATS_MCP }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+          RELEASE_DIGEST: ${{ needs.verify.outputs.digest }}
+          RETRY_FAILED: ${{ github.event_name == 'workflow_dispatch' && inputs.retry_failed == true }}
+        run: |
+          set -eu
+          command -v kubectl >/dev/null
+          if [ -z "$KUBECONFIG_B64" ]; then echo 'Missing scoped Stats MCP deployment credential'; exit 1; fi
+          umask 077
+          KUBECONFIG=$(mktemp)
+          export KUBECONFIG
+          trap 'rm -f "$KUBECONFIG"' EXIT
+          printf '%s' "$KUBECONFIG_B64" | base64 -d > "$KUBECONFIG"
+          unset KUBECONFIG_B64
+          if [ "$RETRY_FAILED" = true ]; then set -- --retry-failed; else set --; fi
+          python3 scripts/deploy_release.py deploy --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" --digest "$RELEASE_DIGEST" "$@"

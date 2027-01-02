@@ -348,8 +348,11 @@ hand-computed.
 
 ## Development
 
+Operators of the authenticated Kubernetes service can use the private
+[release deployment workflow](docs/RELEASE-DEPLOYMENT.md); it is separate from the public demo.
+
 ```sh
-python3 -m unittest discover -p 'test_*.py' -v   # 600 known-value tests
+python3 -m unittest discover -p 'test_*.py' -v   # 611 known-value tests
 # Optional release audit (install jsonschema in a development-only virtual environment)
 python3 scripts/audit_tool_schemas.py
 ```
